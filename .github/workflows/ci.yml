@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    name: Lint, typecheck, testes e gate de regressão
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Tudo roda offline com o modelo mock e o juiz mock: nenhum segredo é necessário.
+    env:
+      AVALIAR_JUIZ: mock
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Testes com cobertura
+        run: npm run test:cov
+
+      - name: Build
+        run: npm run build
+
+      - name: Suíte de avaliação + gate de regressão (falha se regredir)
+        run: npm run avaliar:ci -- --formatos json,md,html --salvar-trajetorias
+
+      - name: Demo offline
+        run: node dist/cli.js demo --saida relatorios/demo
+
+      - name: Resumo no GitHub
+        if: always()
+        run: |
+          if [ -f relatorios/relatorio.md ]; then cat relatorios/relatorio.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f relatorios/comparacao.md ]; then cat relatorios/comparacao.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Publicar relatórios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorios-avaliacao
+          path: |
+            relatorios/
+            coverage/coverage-summary.json
+          if-no-files-found: ignore

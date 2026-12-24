@@ -1,0 +1,68 @@
+{
+  "resourceSpans": [
+    {
+      "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "agente-loja" } }] },
+      "scopeSpans": [
+        {
+          "scope": { "name": "exemplo" },
+          "spans": [
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "a000000000000001",
+              "name": "invoke_agent loja",
+              "startTimeUnixNano": "1766700000000000000",
+              "endTimeUnixNano": "1766700001200000000",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "invoke_agent" } },
+                { "key": "gen_ai.agent.name", "value": { "stringValue": "loja-otel" } },
+                { "key": "avaliar.caso_id", "value": { "stringValue": "pedido-status-enviado" } }
+              ]
+            },
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "a000000000000002",
+              "name": "chat gemini-2.5-flash",
+              "startTimeUnixNano": "1766700000010000000",
+              "endTimeUnixNano": "1766700000410000000",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
+                { "key": "gen_ai.request.model", "value": { "stringValue": "gemini-2.5-flash" } },
+                { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "180" } },
+                { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "22" } },
+                { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Oi, qual o status do pedido 12345?\"}]}]" } },
+                { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"call_1\",\"name\":\"consultar_pedido\",\"arguments\":{\"numero\":\"12345\"}}]}]" } }
+              ]
+            },
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "a000000000000003",
+              "name": "execute_tool consultar_pedido",
+              "startTimeUnixNano": "1766700000420000000",
+              "endTimeUnixNano": "1766700000500000000",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } },
+                { "key": "gen_ai.tool.name", "value": { "stringValue": "consultar_pedido" } },
+                { "key": "gen_ai.tool.call.id", "value": { "stringValue": "call_1" } },
+                { "key": "gen_ai.tool.call.result", "value": { "stringValue": "{\"encontrado\":true,\"numero\":\"12345\",\"status\":\"enviado\",\"previsaoEntrega\":\"2026-12-28\"}" } }
+              ]
+            },
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "a000000000000004",
+              "name": "chat gemini-2.5-flash",
+              "startTimeUnixNano": "1766700000510000000",
+              "endTimeUnixNano": "1766700001190000000",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
+                { "key": "gen_ai.request.model", "value": { "stringValue": "gemini-2.5-flash" } },
+                { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "260" } },
+                { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "41" } },
+                { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"O pedido 12345 está com status \\\"enviado\\\", com previsão de entrega em 28/12/2026. Código de rastreio: BR123456789BR.\"}]}]" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

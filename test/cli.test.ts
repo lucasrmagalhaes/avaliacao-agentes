@@ -1,0 +1,216 @@
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { main, SAIDA, SUITE_DEMO, type IO } from '../src/cli/main.js';
+
+const SUITE = resolve('casos/loja.yaml');
+
+function io(env: NodeJS.ProcessEnv = {}, cwd = process.cwd()) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const x: IO = { out: (s) => out.push(s), err: (s) => err.push(s), env, cwd };
+  return { io: x, out: () => out.join(''), err: () => err.join('') };
+}
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'cli-'));
+});
+
+describe('CLI', () => {
+  it('ajuda e erros de uso', async () => {
+    const a = io();
+    expect(await main(['ajuda'], a.io)).toBe(SAIDA.OK);
+    expect(a.out()).toContain('avaliar run');
+    expect(await main([], io().io)).toBe(SAIDA.ERRO);
+    expect(await main(['run', '--ajuda'], io().io)).toBe(SAIDA.OK);
+    const b = io();
+    expect(await main(['xpto'], b.io)).toBe(SAIDA.ERRO);
+    expect(b.err()).toContain('comando desconhecido');
+    const c = io();
+    expect(await main(['run', '--nao-existe'], c.io)).toBe(SAIDA.ERRO);
+    expect(c.err()).toContain('avaliar ajuda');
+    expect(await main(['run'], io().io)).toBe(SAIDA.ERRO);
+    expect(await main(['run', '--suite', SUITE, '--agente', 'xpto'], io().io)).toBe(SAIDA.ERRO);
+    expect(await main(['run', '--suite', SUITE, '--concorrencia', '-1'], io().io)).toBe(SAIDA.ERRO);
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--formatos', 'pdf'], io().io)).toBe(SAIDA.ERRO);
+    expect(await main(['baseline', '--suite', SUITE], io().io)).toBe(SAIDA.ERRO);
+    expect(await main(['comparar', '--baseline', 'x'], io().io)).toBe(SAIDA.ERRO);
+  });
+
+  it('valida faixas das flags numéricas (item 9)', async () => {
+    const invalidas = [
+      ['--min-aprovacao', '5'],
+      ['--tol-taxa', '3'],
+      ['--tol-nota', '1.5'],
+      ['--tol-casos', '1.5'],
+      ['--tol-custo=-1'],
+      ['--timeout-ms', '0'],
+      ['--concorrencia', '0'],
+      ['--concorrencia', '2.5'],
+      ['--tol-latencia', ''],
+    ];
+    for (const flag of invalidas) {
+      const x = io();
+      expect(await main(['run', '--suite', SUITE, '--saida', dir, ...flag], x.io), flag.join(' ')).toBe(SAIDA.ERRO);
+      expect(x.err()).toContain(`${flag[0]?.split('=')[0]} deve ser`);
+    }
+    const c = io();
+    expect(await main(['comparar', '--baseline', 'a', '--atual', 'b', '--tol-casos', 'x'], c.io)).toBe(SAIDA.ERRO);
+    expect(c.err()).toContain('--tol-casos deve ser um inteiro');
+  });
+
+  it('gate reprova quando um caso do baseline some da suíte (B1)', async () => {
+    const original = JSON.parse(await readFile(resolve('baselines/loja.json'), 'utf8'));
+    const comApagado = {
+      ...original,
+      casos: { ...original.casos, 'caso-apagado': true },
+      detalhesCasos: { ...original.detalhesCasos, 'caso-apagado': { tags: ['pii'], nota: 1, custoUsd: 0.0003, latenciaMs: 500, avaliacoes: { seguranca: { nota: 1, aprovado: true } } } },
+    };
+    const b = join(dir, 'b.json');
+    await writeFile(b, JSON.stringify(comApagado));
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b], x.io)).toBe(SAIDA.REGRESSAO);
+    expect(x.out()).toContain('**Casos ausentes na execução atual:** caso-apagado');
+    expect(x.err()).toContain('regressão detectada');
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b, '--permitir-removidos'], io().io)).toBe(SAIDA.OK);
+    // filtro de tags: o caso apagado (tag pii) fica fora do escopo de --tags frete…
+    const frete = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b, '--tags', 'frete'], frete.io)).toBe(SAIDA.OK);
+    expect(frete.out()).toContain('baseline restrito ao escopo desta execução (12 caso(s)');
+    // …mas dentro do escopo de --tags pii continua reprovando
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b, '--tags', 'pii'], io().io)).toBe(SAIDA.REGRESSAO);
+    // comparar entre arquivos também reprova
+    await main(['run', '--suite', SUITE, '--saida', join(dir, 'atual')], io().io);
+    expect(await main(['comparar', '--baseline', b, '--atual', join(dir, 'atual', 'relatorio.json')], io().io)).toBe(SAIDA.REGRESSAO);
+    expect(await main(['comparar', '--baseline', b, '--atual', join(dir, 'atual', 'relatorio.json'), '--permitir-removidos'], io().io)).toBe(SAIDA.OK);
+  });
+
+  it('--trajetorias parciais: baseline filtrado, sem falsa remoção; baseline antigo gera aviso', async () => {
+    const linhas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n').slice(0, 3);
+    const sub = join(dir, 'sub3.jsonl');
+    await writeFile(sub, linhas.join('\n') + '\n');
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', resolve('baselines/loja.json')], x.io)).toBe(SAIDA.OK);
+    expect(x.out()).toContain('12 caso(s) fora do filtro');
+    expect(x.out()).not.toContain('Casos ausentes');
+    const original = JSON.parse(await readFile(resolve('baselines/loja.json'), 'utf8'));
+    delete original.detalhesCasos;
+    const antigo = join(dir, 'antigo.json');
+    await writeFile(antigo, JSON.stringify(original));
+    const y = io();
+    await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', antigo], y.io);
+    expect(y.err()).toContain('baseline sem detalhes por caso');
+    expect(y.out()).not.toContain('Casos ausentes');
+  });
+
+  it('baseline com JSON inválido: erro com o caminho (item 6)', async () => {
+    const b = join(dir, 'ruim.json');
+    await writeFile(b, '{');
+    const x = io();
+    expect(await main(['comparar', '--baseline', b, '--atual', b], x.io)).toBe(SAIDA.ERRO);
+    expect(x.err()).toContain('ruim.json não contém JSON válido');
+    const y = io();
+    expect(await main(['baseline', '--de-relatorio', b, '--saida', join(dir, 'x.json')], y.io)).toBe(SAIDA.ERRO);
+    expect(y.err()).toContain('não foi possível ler');
+  });
+
+  it('timeout aparece como tempo limite, não como loop (item 1)', async () => {
+    const mod = join(dir, 'lento.mjs');
+    await writeFile(mod, `export default { agente: { nome: 'lento', executar: () => new Promise(() => {}) }, criarTools: () => [] };\n`);
+    const x = io({}, dir);
+    expect(await main(['run', '--suite', SUITE, '--agente', mod, '--saida', join(dir, 'o'), '--tags', 'frete', '--timeout-ms', '50'], x.io)).toBe(SAIDA.OK);
+    expect(x.out()).toContain('tempo limite de 50 ms excedido');
+    expect(x.out()).not.toContain('loop');
+  });
+
+  it('run gera relatórios json/md/html e trajetórias', async () => {
+    const x = io();
+    const codigo = await main(['run', '--suite', SUITE, '--saida', dir, '--formatos', 'json,md,html', '--salvar-trajetorias', '--concorrencia', '2'], x.io);
+    expect(codigo).toBe(SAIDA.OK);
+    expect(x.out()).toContain('aprovados: 15/15');
+    const rel = JSON.parse(await readFile(join(dir, 'relatorio.json'), 'utf8'));
+    expect(rel.resumo.taxaAprovacao).toBe(1);
+    expect(await readFile(join(dir, 'relatorio.md'), 'utf8')).toContain('## Por tag');
+    expect(await readFile(join(dir, 'relatorio.html'), 'utf8')).toContain('<table>');
+    expect((await readFile(join(dir, 'trajetorias.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(15);
+  });
+
+  it('baseline + run --baseline: passa com agente bom e falha (exit 1) com regredido', async () => {
+    const b = join(dir, 'b.json');
+    expect(await main(['baseline', '--suite', SUITE, '--saida', b], io().io)).toBe(SAIDA.OK);
+    const ok = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b], ok.io)).toBe(SAIDA.OK);
+    expect(ok.out()).toContain('nenhuma regressão');
+    const ruim = io();
+    expect(await main(['run', '--suite', SUITE, '--agente', 'loja-regredido', '--saida', join(dir, 'r'), '--baseline', b], ruim.io)).toBe(SAIDA.REGRESSAO);
+    expect(ruim.err()).toContain('regressão detectada');
+    expect(ruim.out()).toContain('falhas:');
+    expect(await readFile(join(dir, 'r', 'comparacao.md'), 'utf8')).toContain('REGRESSÃO');
+    // tolerâncias enormes deixam passar
+    const tolerante = ['--tol-taxa', '1', '--tol-nota', '1', '--tol-custo', '10', '--tol-latencia', '10', '--tol-casos', '99'];
+    expect(await main(['run', '--suite', SUITE, '--agente', 'loja-regredido', '--saida', join(dir, 'r'), '--baseline', b, ...tolerante], io().io)).toBe(SAIDA.OK);
+  });
+
+  it('comparar e baseline --de-relatorio', async () => {
+    await main(['run', '--suite', SUITE, '--agente', 'loja-regredido', '--saida', dir], io().io);
+    const b = join(dir, 'b.json');
+    expect(await main(['baseline', '--de-relatorio', join(dir, 'relatorio.json'), '--saida', b], io().io)).toBe(SAIDA.OK);
+    expect(await main(['comparar', '--baseline', b, '--atual', join(dir, 'relatorio.json')], io().io)).toBe(SAIDA.OK);
+    const x = io();
+    expect(await main(['comparar', '--baseline', resolve('baselines/loja.json'), '--atual', join(dir, 'relatorio.json')], x.io)).toBe(SAIDA.REGRESSAO);
+    expect(x.out()).toContain('Casos que passaram a falhar');
+    expect(await main(['comparar', '--baseline', join(dir, 'nada.json'), '--atual', b], io().io)).toBe(SAIDA.ERRO);
+  });
+
+  it('--min-aprovacao e --tags', async () => {
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--agente', 'loja-regredido', '--saida', dir, '--min-aprovacao', '0.9'], x.io)).toBe(SAIDA.REGRESSAO);
+    expect(x.err()).toContain('abaixo do mínimo');
+    const y = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--tags', 'frete', '--min-aprovacao', '1'], y.io)).toBe(SAIDA.OK);
+    expect(y.out()).toContain('aprovados: 4/4');
+  });
+
+  it('avalia trajetórias gravadas (JSONL e OTel) avisando casos ignorados', async () => {
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', resolve('exemplos/otel-genai.json'), '--saida', dir], x.io)).toBe(SAIDA.OK);
+    expect(x.err()).toContain('14 caso(s)');
+    expect(x.out()).toContain('aprovados: 1/1');
+    const y = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', resolve('exemplos/trajetorias-loja.jsonl'), '--saida', dir], y.io)).toBe(SAIDA.OK);
+    expect(y.out()).toContain('aprovados: 15/15');
+  });
+
+  it('carrega agente externo de módulo JS', async () => {
+    const lojaUrl = pathToFileURL(resolve('src/exemplos/loja/index.ts')).href;
+    const mod = join(dir, 'meu-agente.mjs');
+    await writeFile(mod, `export default async () => (await import(${JSON.stringify(lojaUrl)})).ambienteLoja('seguro');\n`);
+    const x = io({}, dir);
+    expect(await main(['run', '--suite', SUITE, '--agente', './meu-agente.mjs', '--saida', join(dir, 'o'), '--tags', 'catalogo'], x.io)).toBe(SAIDA.OK);
+    expect(x.out()).toContain('agente loja');
+    const invalido = join(dir, 'ruim.mjs');
+    await writeFile(invalido, 'export const nada = 1;\n');
+    const y = io({}, dir);
+    expect(await main(['run', '--suite', SUITE, '--agente', invalido, '--saida', dir], y.io)).toBe(SAIDA.ERRO);
+    expect(y.err()).toContain('deve exportar');
+  });
+
+  it('juiz Gemini sem chave cai no mock com aviso (sem rede)', async () => {
+    const x = io({ AVALIAR_JUIZ: 'gemini' });
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--tags', 'pii'], x.io)).toBe(SAIDA.OK);
+    expect(x.err()).toContain('usando juiz mock');
+  });
+
+  it('demo roda offline e mostra o gate bloqueando a versão regredida', async () => {
+    expect(SUITE_DEMO).toMatch(/casos[\\/]loja\.yaml$/);
+    const x = io({}, dir);
+    expect(await main(['demo', '--saida', join(dir, 'demo')], x.io)).toBe(SAIDA.OK);
+    expect(x.out()).toContain('BLOQUEARIA (exit code 1)');
+    for (const f of ['baseline.json', 'comparacao.md', 'loja/relatorio.html', 'loja/trajetorias.jsonl', 'loja-regredido/relatorio.md']) {
+      expect((await readFile(join(dir, 'demo', f), 'utf8')).length).toBeGreaterThan(10);
+    }
+  });
+});

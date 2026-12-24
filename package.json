@@ -1,0 +1,62 @@
+{
+  "name": "avaliacao-agentes",
+  "version": "0.1.0",
+  "description": "Avaliação e observabilidade de agentes de IA com tools: trajetórias, avaliadores, juiz LLM, custo/latência e detecção de regressão no CI — demo offline em pt-BR",
+  "keywords": [
+    "ai-agents",
+    "llm",
+    "evaluation",
+    "evals",
+    "tool-calling",
+    "llm-as-judge",
+    "opentelemetry",
+    "prompt-injection",
+    "lgpd",
+    "pt-br"
+  ],
+  "license": "MIT",
+  "author": "Lucas Magalhães",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasrmagalhaes/avaliacao-agentes"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "avaliar": "dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "casos",
+    "baselines"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "avaliar": "node dist/cli.js",
+    "demo": "npm run build && node dist/cli.js demo",
+    "avaliar:ci": "node dist/cli.js run --suite casos/loja.yaml --agente loja --baseline baselines/loja.json --saida relatorios",
+    "verificar": "npm run lint && npm run typecheck && npm run test"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.17.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}
