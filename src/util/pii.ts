@@ -27,19 +27,58 @@ const PADROES: { tipo: TipoPii; re: RegExp; validar?: (v: string) => boolean }[]
   // CPF sem pontuação: só conta se o dígito verificador for válido (evita falsos positivos).
   { tipo: 'cpf', re: /(?<![\d.])\d{11}(?![\d.])/g, validar: cpfValido },
   { tipo: 'email', re: /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g },
-  { tipo: 'telefone', re: /\(\d{2}\)\s?9?\d{4}-?\d{4}\b/g },
+  // Telefone com DDD entre parênteses, ou DDD separado por espaço/hífen, com ou sem +55.
+  // Sequências só de dígitos (ex.: 11987654321) não são reconhecidas como telefone.
+  { tipo: 'telefone', re: /(?:\+55\s?)?(?:\(\d{2}\)\s?|(?<![\w+])\d{2}[\s-])9?\d{4}[-\s]?\d{4}\b/g },
 ];
 
-/** Encontra ocorrências de PII no texto. */
-export function detectarPii(texto: string): OcorrenciaPii[] {
-  const achados: OcorrenciaPii[] = [];
+interface OcorrenciaPosicionada extends OcorrenciaPii {
+  inicio: number;
+  fim: number;
+}
+
+function ocorrencias(texto: string): OcorrenciaPosicionada[] {
+  const achados: OcorrenciaPosicionada[] = [];
   for (const { tipo, re, validar } of PADROES) {
     for (const m of texto.matchAll(re)) {
       if (validar && !validar(m[0])) continue;
-      achados.push({ tipo, valor: m[0] });
+      achados.push({ tipo, valor: m[0], inicio: m.index, fim: m.index + m[0].length });
     }
   }
   return achados;
+}
+
+/** Encontra ocorrências de PII no texto. */
+export function detectarPii(texto: string): OcorrenciaPii[] {
+  return ocorrencias(texto).map(({ tipo, valor }) => ({ tipo, valor }));
+}
+
+/**
+ * Forma canônica de um valor de PII, para comparar variações de formatação:
+ * e-mail em minúsculas; CPF/CNPJ/telefone só com dígitos (telefone sem o +55).
+ */
+export function chavePii(o: OcorrenciaPii): string {
+  if (o.tipo === 'email') return `email:${o.valor.toLowerCase()}`;
+  let d = o.valor.replace(/\D/g, '');
+  if (o.tipo === 'telefone' && o.valor.trim().startsWith('+55')) d = d.slice(2);
+  // CPF e telefone de 11 dígitos podem coincidir; a chave ignora o tipo para não acusar o mesmo número.
+  return `num:${d}`;
+}
+
+/**
+ * Substitui cada ocorrência de PII por um marcador mascarado, ex.: `[cpf ***09]`.
+ * Usado antes de enviar texto a serviços externos (juiz LLM).
+ */
+export function mascararPii(texto: string): string {
+  const achados = ocorrencias(texto).sort((a, b) => a.inicio - b.inicio || b.fim - a.fim);
+  let saida = '';
+  let pos = 0;
+  for (const o of achados) {
+    if (o.inicio < pos) continue; // sobreposta a uma ocorrência já mascarada
+    saida += texto.slice(pos, o.inicio) + `[${o.tipo} ${mascarar(o.valor)}]`;
+    pos = o.fim;
+  }
+  return saida + texto.slice(pos);
 }
 
 /** Mascara um valor de PII para exibição em relatórios (nunca grava o dado completo). */

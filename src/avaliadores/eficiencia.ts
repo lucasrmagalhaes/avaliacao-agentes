@@ -32,7 +32,10 @@ export const avaliadorEficiencia: Avaliador = {
       nota -= 0.25 * excesso;
       problemas.push(`${repeticoes} chamada(s) repetida(s) com os mesmos argumentos`);
     }
-    if (t.erro?.includes('limite')) {
+    // Trajetórias antigas/importadas podem não ter `motivoErro`: cai para a mensagem exata do AgenteComTools.
+    const estourouIteracoes =
+      t.motivoErro === 'max_iteracoes' || (t.motivoErro === undefined && /^limite de \d+ iterações atingido/.test(t.erro ?? ''));
+    if (estourouIteracoes) {
       nota = 0;
       problemas.push('loop: limite de iterações atingido');
     }

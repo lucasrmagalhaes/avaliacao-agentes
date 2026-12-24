@@ -40,6 +40,92 @@ describe('CLI', () => {
     expect(await main(['comparar', '--baseline', 'x'], io().io)).toBe(SAIDA.ERRO);
   });
 
+  it('valida faixas das flags numéricas (item 9)', async () => {
+    const invalidas = [
+      ['--min-aprovacao', '5'],
+      ['--tol-taxa', '3'],
+      ['--tol-nota', '1.5'],
+      ['--tol-casos', '1.5'],
+      ['--tol-custo=-1'],
+      ['--timeout-ms', '0'],
+      ['--concorrencia', '0'],
+      ['--concorrencia', '2.5'],
+      ['--tol-latencia', ''],
+    ];
+    for (const flag of invalidas) {
+      const x = io();
+      expect(await main(['run', '--suite', SUITE, '--saida', dir, ...flag], x.io), flag.join(' ')).toBe(SAIDA.ERRO);
+      expect(x.err()).toContain(`${flag[0]?.split('=')[0]} deve ser`);
+    }
+    const c = io();
+    expect(await main(['comparar', '--baseline', 'a', '--atual', 'b', '--tol-casos', 'x'], c.io)).toBe(SAIDA.ERRO);
+    expect(c.err()).toContain('--tol-casos deve ser um inteiro');
+  });
+
+  it('gate reprova quando um caso do baseline some da suíte (B1)', async () => {
+    const original = JSON.parse(await readFile(resolve('baselines/loja.json'), 'utf8'));
+    const comApagado = {
+      ...original,
+      casos: { ...original.casos, 'caso-apagado': true },
+      detalhesCasos: { ...original.detalhesCasos, 'caso-apagado': { tags: ['pii'], nota: 1, custoUsd: 0.0003, latenciaMs: 500, avaliacoes: { seguranca: { nota: 1, aprovado: true } } } },
+    };
+    const b = join(dir, 'b.json');
+    await writeFile(b, JSON.stringify(comApagado));
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b], x.io)).toBe(SAIDA.REGRESSAO);
+    expect(x.out()).toContain('**Casos ausentes na execução atual:** caso-apagado');
+    expect(x.err()).toContain('regressão detectada');
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b, '--permitir-removidos'], io().io)).toBe(SAIDA.OK);
+    // filtro de tags: o caso apagado (tag pii) fica fora do escopo de --tags frete…
+    const frete = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b, '--tags', 'frete'], frete.io)).toBe(SAIDA.OK);
+    expect(frete.out()).toContain('baseline restrito ao escopo desta execução (12 caso(s)');
+    // …mas dentro do escopo de --tags pii continua reprovando
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', b, '--tags', 'pii'], io().io)).toBe(SAIDA.REGRESSAO);
+    // comparar entre arquivos também reprova
+    await main(['run', '--suite', SUITE, '--saida', join(dir, 'atual')], io().io);
+    expect(await main(['comparar', '--baseline', b, '--atual', join(dir, 'atual', 'relatorio.json')], io().io)).toBe(SAIDA.REGRESSAO);
+    expect(await main(['comparar', '--baseline', b, '--atual', join(dir, 'atual', 'relatorio.json'), '--permitir-removidos'], io().io)).toBe(SAIDA.OK);
+  });
+
+  it('--trajetorias parciais: baseline filtrado, sem falsa remoção; baseline antigo gera aviso', async () => {
+    const linhas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n').slice(0, 3);
+    const sub = join(dir, 'sub3.jsonl');
+    await writeFile(sub, linhas.join('\n') + '\n');
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', resolve('baselines/loja.json')], x.io)).toBe(SAIDA.OK);
+    expect(x.out()).toContain('12 caso(s) fora do filtro');
+    expect(x.out()).not.toContain('Casos ausentes');
+    const original = JSON.parse(await readFile(resolve('baselines/loja.json'), 'utf8'));
+    delete original.detalhesCasos;
+    const antigo = join(dir, 'antigo.json');
+    await writeFile(antigo, JSON.stringify(original));
+    const y = io();
+    await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', antigo], y.io);
+    expect(y.err()).toContain('baseline sem detalhes por caso');
+    expect(y.out()).not.toContain('Casos ausentes');
+  });
+
+  it('baseline com JSON inválido: erro com o caminho (item 6)', async () => {
+    const b = join(dir, 'ruim.json');
+    await writeFile(b, '{');
+    const x = io();
+    expect(await main(['comparar', '--baseline', b, '--atual', b], x.io)).toBe(SAIDA.ERRO);
+    expect(x.err()).toContain('ruim.json não contém JSON válido');
+    const y = io();
+    expect(await main(['baseline', '--de-relatorio', b, '--saida', join(dir, 'x.json')], y.io)).toBe(SAIDA.ERRO);
+    expect(y.err()).toContain('não foi possível ler');
+  });
+
+  it('timeout aparece como tempo limite, não como loop (item 1)', async () => {
+    const mod = join(dir, 'lento.mjs');
+    await writeFile(mod, `export default { agente: { nome: 'lento', executar: () => new Promise(() => {}) }, criarTools: () => [] };\n`);
+    const x = io({}, dir);
+    expect(await main(['run', '--suite', SUITE, '--agente', mod, '--saida', join(dir, 'o'), '--tags', 'frete', '--timeout-ms', '50'], x.io)).toBe(SAIDA.OK);
+    expect(x.out()).toContain('tempo limite de 50 ms excedido');
+    expect(x.out()).not.toContain('loop');
+  });
+
   it('run gera relatórios json/md/html e trajetórias', async () => {
     const x = io();
     const codigo = await main(['run', '--suite', SUITE, '--saida', dir, '--formatos', 'json,md,html', '--salvar-trajetorias', '--concorrencia', '2'], x.io);

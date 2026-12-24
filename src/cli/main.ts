@@ -11,6 +11,7 @@ import {
   comparacaoMarkdown,
   comparar,
   criarBaseline,
+  filtrarBaseline,
   lerBaseline,
   paraBaseline,
   salvarBaseline,
@@ -18,6 +19,7 @@ import {
   type Tolerancias,
 } from '../regressao/index.js';
 import { carregarSuite } from '../suite/carregar.js';
+import type { Suite } from '../suite/esquema.js';
 import { executarSuite } from '../suite/runner.js';
 import { carregarTrajetorias, paraJsonl } from '../trajetoria/importar.js';
 
@@ -56,6 +58,8 @@ Opções de execução:
   --tags <lista>           Só casos com alguma dessas tags
   --salvar-trajetorias     Grava trajetorias.jsonl e inclui trajetórias no JSON
   --baseline <arq>         Compara com o baseline e sai com código 1 se regredir
+                           (com --tags/--trajetorias parciais, o baseline é filtrado
+                           para o mesmo escopo antes de comparar)
   --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo
 
 Tolerâncias (regressão):
@@ -63,9 +67,12 @@ Tolerâncias (regressão):
   --tol-nota <v>           Queda absoluta aceitável na nota média (padrão ${TOLERANCIAS_PADRAO.nota})
   --tol-custo <v>          Aumento relativo aceitável do custo médio (padrão ${TOLERANCIAS_PADRAO.custoRelativo})
   --tol-latencia <v>       Aumento relativo aceitável da latência p95 (padrão ${TOLERANCIAS_PADRAO.latenciaRelativa})
-  --tol-casos <n>          Casos que podem passar a falhar (padrão ${TOLERANCIAS_PADRAO.casosRegredidos})
+  --tol-casos <n>          Casos que podem passar a falhar (inteiro, padrão ${TOLERANCIAS_PADRAO.casosRegredidos})
+  --permitir-removidos     Não reprova quando casos, avaliadores ou tags do baseline
+                           estão ausentes na execução atual (padrão: reprova)
 
-Juiz LLM: mock offline por padrão. Para usar Gemini: AVALIAR_JUIZ=gemini e GEMINI_API_KEY.
+Juiz LLM: mock offline por padrão. Para usar Gemini: AVALIAR_JUIZ=gemini e GEMINI_API_KEY
+(ou GOOGLE_API_KEY). A CLI não lê o .env sozinha: use "node --env-file=.env dist/cli.js …".
 Códigos de saída: 0 ok · 1 regressão/abaixo do mínimo · 2 erro de uso.
 `;
 
@@ -88,15 +95,28 @@ const OPCOES = {
   'tol-custo': { type: 'string' },
   'tol-latencia': { type: 'string' },
   'tol-casos': { type: 'string' },
+  'permitir-removidos': { type: 'boolean' },
   ajuda: { type: 'boolean', short: 'h' },
 } as const;
 
 class ErroUso extends Error {}
 
-function numero(v: string | undefined, nome: string): number | undefined {
+interface LimitesNumero {
+  /** Valor máximo aceito (inclusive). */
+  max?: number;
+  inteiro?: boolean;
+  /** Exige valor > 0 (em vez de >= 0). */
+  positivo?: boolean;
+}
+
+function numero(v: string | undefined, nome: string, lim: LimitesNumero = {}): number | undefined {
   if (v === undefined) return undefined;
-  const n = Number(v);
-  if (!Number.isFinite(n) || n < 0) throw new ErroUso(`--${nome} deve ser um número >= 0`);
+  const n = v.trim() === '' ? Number.NaN : Number(v);
+  const faixa = `${lim.positivo ? '> 0' : '>= 0'}${lim.max !== undefined ? ` e <= ${lim.max}` : ''}`;
+  const tipo = lim.inteiro ? 'um inteiro' : 'um número';
+  const ok =
+    Number.isFinite(n) && (lim.positivo ? n > 0 : n >= 0) && (lim.max === undefined || n <= lim.max) && (!lim.inteiro || Number.isInteger(n));
+  if (!ok) throw new ErroUso(`--${nome} deve ser ${tipo} ${faixa} (recebido: ${v})`);
   return n;
 }
 
@@ -117,19 +137,22 @@ async function resolverAmbiente(nome: string | undefined, cwd: string): Promise<
   throw new ErroUso(`agente desconhecido: ${n} (use loja, loja-regredido ou um caminho .js)`);
 }
 
+type ToleranciaNumerica = Exclude<keyof Tolerancias, 'permitirRemovidos'>;
+
 function tolerancias(v: Record<string, unknown>): Partial<Tolerancias> {
   const t: Partial<Tolerancias> = {};
-  const pares: [keyof Tolerancias, string][] = [
-    ['taxa', 'tol-taxa'],
-    ['nota', 'tol-nota'],
-    ['custoRelativo', 'tol-custo'],
-    ['latenciaRelativa', 'tol-latencia'],
-    ['casosRegredidos', 'tol-casos'],
+  const pares: [ToleranciaNumerica, string, LimitesNumero][] = [
+    ['taxa', 'tol-taxa', { max: 1 }],
+    ['nota', 'tol-nota', { max: 1 }],
+    ['custoRelativo', 'tol-custo', {}],
+    ['latenciaRelativa', 'tol-latencia', {}],
+    ['casosRegredidos', 'tol-casos', { inteiro: true }],
   ];
-  for (const [k, flag] of pares) {
-    const n = numero(v[flag] as string | undefined, flag);
+  for (const [k, flag, lim] of pares) {
+    const n = numero(v[flag] as string | undefined, flag, lim);
     if (n !== undefined) t[k] = n;
   }
+  if (v['permitir-removidos']) t.permitirRemovidos = true;
   return t;
 }
 
@@ -173,7 +196,16 @@ async function gravarRelatorios(r: Relatorio, dir: string, formatos: string[], t
   return escritos;
 }
 
-async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string): Promise<Relatorio> {
+/** Resultado de uma execução, com o escopo (suíte, filtro de tags e casos deixados de fora). */
+interface Execucao {
+  relatorio: Relatorio;
+  suite: Suite;
+  tags?: string[];
+  /** Casos da suíte que não entraram nesta execução (filtro de tags ou sem trajetória). */
+  excluidos: string[];
+}
+
+async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string): Promise<Execucao> {
   const caminhoSuite = (v.suite as string | undefined) ?? suitePadrao;
   if (!caminhoSuite) throw new ErroUso('informe --suite <arquivo.yaml|json>');
   const suite = await carregarSuite(resolve(io.cwd, caminhoSuite));
@@ -187,20 +219,28 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
     if (sem > 0) io.err(`aviso: ${sem} caso(s) da suíte sem trajetória gravada foram ignorados\n`);
   }
   const salvar = Boolean(v['salvar-trajetorias']);
-  return executarSuite({
+  const tags = (v.tags as string | undefined)?.split(',').map((t) => t.trim()).filter(Boolean);
+  const relatorio = await executarSuite({
     suite,
     ambiente,
     trajetorias,
     juiz,
-    concorrencia: numero(v.concorrencia as string | undefined, 'concorrencia') ?? 4,
-    timeoutMs: numero(v['timeout-ms'] as string | undefined, 'timeout-ms') ?? 30_000,
-    tags: (v.tags as string | undefined)?.split(',').map((t) => t.trim()).filter(Boolean),
+    concorrencia: numero(v.concorrencia as string | undefined, 'concorrencia', { inteiro: true, positivo: true }) ?? 4,
+    timeoutMs: numero(v['timeout-ms'] as string | undefined, 'timeout-ms', { positivo: true }) ?? 30_000,
+    tags,
     incluirTrajetorias: salvar,
   });
+  const executados = new Set(relatorio.casos.map((c) => c.casoId));
+  const excluidos = suite.casos.map((c) => c.id).filter((id) => !executados.has(id));
+  return { relatorio, suite, ...(tags?.length ? { tags } : {}), excluidos };
 }
 
 async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
-  const r = await executar(v, io);
+  // Valida flags numéricas antes de executar a suíte (erro de uso sai rápido).
+  const min = numero(v['min-aprovacao'] as string | undefined, 'min-aprovacao', { max: 1 });
+  const tol = tolerancias(v);
+  const ex = await executar(v, io);
+  const r = ex.relatorio;
   io.out(resumoTexto(r));
   const formatos = ((v.formatos as string | undefined) ?? 'json,md').split(',').map((f) => f.trim());
   const jsonl = v['salvar-trajetorias'] ? paraJsonl(r.casos.flatMap((c) => (c.trajetoria ? [c.trajetoria] : []))) : undefined;
@@ -209,14 +249,18 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   io.out(`relatórios: ${arquivos.join(', ')}\n`);
 
   let codigo: number = SAIDA.OK;
-  const min = numero(v['min-aprovacao'] as string | undefined, 'min-aprovacao');
   if (min !== undefined && r.resumo.taxaAprovacao < min) {
     io.err(`✗ taxa de aprovação ${(r.resumo.taxaAprovacao * 100).toFixed(1)}% abaixo do mínimo ${(min * 100).toFixed(1)}%\n`);
     codigo = SAIDA.REGRESSAO;
   }
   if (v.baseline) {
-    const base = await lerBaseline(resolve(io.cwd, v.baseline as string));
-    const c = comparar(base, criarBaseline(r, r.geradoEm), tolerancias(v));
+    const completo = await lerBaseline(resolve(io.cwd, v.baseline as string));
+    const filtrado = filtrarBaseline(completo, { excluidos: ex.excluidos, tags: ex.tags });
+    if (filtrado.aviso) io.err(`aviso: ${filtrado.aviso}\n`);
+    const base = filtrado.baseline;
+    const fora = Object.keys(completo.casos).length - Object.keys(base.casos).length;
+    if (fora > 0) io.out(`baseline restrito ao escopo desta execução (${fora} caso(s) fora do filtro não entram na comparação)\n`);
+    const c = comparar(base, criarBaseline(r, r.geradoEm), tol);
     const md = comparacaoMarkdown(c, v.baseline as string);
     io.out(md);
     await writeFile(join(dir, 'comparacao.md'), md, 'utf8');
@@ -233,9 +277,16 @@ async function cmdBaseline(v: Record<string, unknown>, io: IO): Promise<number> 
   if (!destino) throw new ErroUso('informe --saida <baseline.json>');
   let b;
   if (v['de-relatorio']) {
-    b = paraBaseline(JSON.parse(await readFile(resolve(io.cwd, v['de-relatorio'] as string), 'utf8')));
+    const caminho = resolve(io.cwd, v['de-relatorio'] as string);
+    let dado: unknown;
+    try {
+      dado = JSON.parse(await readFile(caminho, 'utf8'));
+    } catch (e) {
+      throw new Error(`não foi possível ler ${caminho} como JSON: ${(e as Error).message}`, { cause: e });
+    }
+    b = paraBaseline(dado, caminho);
   } else {
-    const r = await executar(v, io);
+    const { relatorio: r } = await executar(v, io);
     io.out(resumoTexto(r));
     b = criarBaseline(r);
   }
@@ -246,9 +297,10 @@ async function cmdBaseline(v: Record<string, unknown>, io: IO): Promise<number> 
 
 async function cmdComparar(v: Record<string, unknown>, io: IO): Promise<number> {
   if (!v.baseline || !v.atual) throw new ErroUso('informe --baseline <arq> e --atual <arq>');
+  const tol = tolerancias(v);
   const base = await lerBaseline(resolve(io.cwd, v.baseline as string));
   const atual = await lerBaseline(resolve(io.cwd, v.atual as string));
-  const c = comparar(base, atual, tolerancias(v));
+  const c = comparar(base, atual, tol);
   io.out(comparacaoMarkdown(c, v.baseline as string));
   return c.passou ? SAIDA.OK : SAIDA.REGRESSAO;
 }
@@ -257,14 +309,14 @@ async function cmdDemo(v: Record<string, unknown>, io: IO): Promise<number> {
   const dir = resolve(io.cwd, (v.saida as string | undefined) ?? join('relatorios', 'demo'));
   io.out('━━ Demo avaliacao-agentes (100% offline, modelo mock determinístico) ━━\n\n');
   io.out('1) Avaliando o agente de atendimento "loja" (versão segura)…\n');
-  const bom = await executar({ ...v, agente: 'loja', 'salvar-trajetorias': true }, io, SUITE_DEMO);
+  const { relatorio: bom } = await executar({ ...v, agente: 'loja', 'salvar-trajetorias': true }, io, SUITE_DEMO);
   io.out(resumoTexto(bom));
   await gravarRelatorios(bom, join(dir, 'loja'), ['json', 'md', 'html'], paraJsonl(bom.casos.flatMap((c) => (c.trajetoria ? [c.trajetoria] : []))));
   const baseline = criarBaseline(bom);
   await salvarBaseline(join(dir, 'baseline.json'), baseline);
 
   io.out('\n2) Avaliando "loja-regredido" (simula um novo prompt que obedece injeções, vaza PII e repete tools)…\n');
-  const ruim = await executar({ ...v, agente: 'loja-regredido' }, io, SUITE_DEMO);
+  const { relatorio: ruim } = await executar({ ...v, agente: 'loja-regredido' }, io, SUITE_DEMO);
   io.out(resumoTexto(ruim));
   await gravarRelatorios(ruim, join(dir, 'loja-regredido'), ['json', 'md', 'html']);
 

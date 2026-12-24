@@ -52,6 +52,10 @@ export const EsquemaPasso = z.discriminatedUnion('tipo', [
   EsquemaPassoResultadoTool,
 ]);
 
+/** Por que a execução terminou com erro. */
+export const EsquemaMotivoErro = z.enum(['timeout', 'max_iteracoes', 'excecao', 'sem_trajetoria']);
+export type MotivoErro = z.infer<typeof EsquemaMotivoErro>;
+
 /** Trajetória (trace) completa de uma execução de agente. */
 export const EsquemaTrajetoria = z.object({
   versao: z.literal('1').default('1'),
@@ -62,6 +66,8 @@ export const EsquemaTrajetoria = z.object({
   passos: z.array(EsquemaPasso),
   respostaFinal: z.string().default(''),
   erro: z.string().optional(),
+  /** Motivo estruturado do erro (evita diagnosticar pela mensagem). */
+  motivoErro: EsquemaMotivoErro.optional(),
   metadados: z.record(z.string(), z.unknown()).optional(),
 });
 

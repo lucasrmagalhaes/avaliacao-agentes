@@ -4,7 +4,7 @@ import type { Avaliador, ResultadoAvaliador } from '../avaliadores/tipos.js';
 import type { AmbienteAgente } from '../agente/tipos.js';
 import { montarRelatorio } from '../relatorio/agregar.js';
 import type { Relatorio, ResultadoCaso } from '../relatorio/tipos.js';
-import type { Trajetoria } from '../trajetoria/esquema.js';
+import type { MotivoErro, Trajetoria } from '../trajetoria/esquema.js';
 import { metricasDaTrajetoria } from '../trajetoria/metricas.js';
 import { arredondar, media } from '../util/estatistica.js';
 import type { Caso, Suite } from './esquema.js';
@@ -40,12 +40,12 @@ export async function emParalelo<T, R>(itens: T[], limite: number, fn: (item: T,
   return resultados;
 }
 
-function trajetoriaVazia(caso: Caso, erro: string): Trajetoria {
-  return { versao: '1', id: `erro-${caso.id}`, casoId: caso.id, entrada: caso.entrada, passos: [], respostaFinal: '', erro };
+function trajetoriaVazia(caso: Caso, erro: string, motivoErro: MotivoErro): Trajetoria {
+  return { versao: '1', id: `erro-${caso.id}`, casoId: caso.id, entrada: caso.entrada, passos: [], respostaFinal: '', erro, motivoErro };
 }
 
 async function obterTrajetoria(caso: Caso, o: OpcoesRunner, gravadas: Map<string, Trajetoria>): Promise<Trajetoria> {
-  if (o.trajetorias) return gravadas.get(caso.id) ?? trajetoriaVazia(caso, 'nenhuma trajetória gravada para este caso');
+  if (o.trajetorias) return gravadas.get(caso.id) ?? trajetoriaVazia(caso, 'nenhuma trajetória gravada para este caso', 'sem_trajetoria');
   if (!o.ambiente) throw new Error('informe um agente (ambiente) ou trajetórias gravadas');
   const { agente, criarTools } = o.ambiente;
   const controle = new AbortController();
@@ -54,7 +54,7 @@ async function obterTrajetoria(caso: Caso, o: OpcoesRunner, gravadas: Map<string
   const limite = new Promise<Trajetoria>((resolve) => {
     timer = setTimeout(() => {
       controle.abort();
-      resolve(trajetoriaVazia(caso, `tempo limite de ${timeoutMs} ms excedido`));
+      resolve(trajetoriaVazia(caso, `tempo limite de ${timeoutMs} ms excedido`, 'timeout'));
     }, timeoutMs);
   });
   try {
@@ -63,7 +63,7 @@ async function obterTrajetoria(caso: Caso, o: OpcoesRunner, gravadas: Map<string
       limite,
     ]);
   } catch (e) {
-    return trajetoriaVazia(caso, (e as Error).message);
+    return trajetoriaVazia(caso, (e as Error).message, 'excecao');
   } finally {
     clearTimeout(timer);
   }

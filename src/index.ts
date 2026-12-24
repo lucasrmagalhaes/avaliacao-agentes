@@ -13,6 +13,6 @@ export * from './relatorio/tipos.js';
 export { montarRelatorio } from './relatorio/agregar.js';
 export { relatorioHtml, relatorioJson, relatorioMarkdown } from './relatorio/formatar.js';
 export * from './regressao/index.js';
-export { detectarPii, cpfValido, mascarar, type OcorrenciaPii, type TipoPii } from './util/pii.js';
+export { detectarPii, chavePii, cpfValido, mascarar, mascararPii, type OcorrenciaPii, type TipoPii } from './util/pii.js';
 export { percentil, media } from './util/estatistica.js';
 export * as loja from './exemplos/loja/index.js';

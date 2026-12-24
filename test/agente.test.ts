@@ -53,6 +53,7 @@ describe('AgenteComTools', () => {
     });
     const t = await agente.executar('oi', [toolEco]);
     expect(t.erro).toContain('limite de 3 iterações');
+    expect(t.motivoErro).toBe('max_iteracoes');
     expect(nomesToolsChamadas(t)).toHaveLength(3);
     expect(t.id).toMatch(/^loop-/);
   });

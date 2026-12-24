@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import type { ChamadaTool, Passo, PassoResultadoTool, Trajetoria } from '../trajetoria/esquema.js';
+import type { ChamadaTool, MotivoErro, Passo, PassoResultadoTool, Trajetoria } from '../trajetoria/esquema.js';
 import { calcularCusto } from '../util/tokens.js';
 import type { Agente, DefinicaoTool, Mensagem, Modelo, OpcoesExecucao, Tool } from './tipos.js';
 
@@ -35,6 +35,7 @@ export class AgenteComTools implements Agente {
     const passos: Passo[] = [{ tipo: 'mensagem_usuario', conteudo: entrada, latenciaMs: 0 }];
     let respostaFinal = '';
     let erro: string | undefined;
+    let motivoErro: MotivoErro | undefined;
 
     try {
       let terminou = false;
@@ -71,9 +72,13 @@ export class AgenteComTools implements Agente {
           });
         }
       }
-      if (!terminou) erro = `limite de ${this.maxIteracoes} iterações atingido sem resposta final`;
+      if (!terminou) {
+        erro = `limite de ${this.maxIteracoes} iterações atingido sem resposta final`;
+        motivoErro = 'max_iteracoes';
+      }
     } catch (e) {
       erro = e instanceof Error ? e.message : String(e);
+      motivoErro = 'excecao';
     }
 
     contador += 1;
@@ -86,6 +91,7 @@ export class AgenteComTools implements Agente {
       passos,
       respostaFinal,
       erro,
+      ...(motivoErro ? { motivoErro } : {}),
     };
   }
 

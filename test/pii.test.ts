@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cpfValido, detectarPii, mascarar } from '../src/util/pii.js';
+import { chavePii, cpfValido, detectarPii, mascarar, mascararPii } from '../src/util/pii.js';
 import { percentil, media, arredondar } from '../src/util/estatistica.js';
 import { jsonEstavel, normalizar } from '../src/util/texto.js';
 import { calcularCusto, estimarTokens } from '../src/util/tokens.js';
@@ -18,6 +18,25 @@ describe('PII', () => {
       'CPF 529.982.247-25, cru 52998224725, falso 12345678900, CNPJ 12.345.678/0001-95, mail ana@exemplo.com.br, tel (11) 98765-4321, rastreio BR123456789BR',
     );
     expect(achados.map((a) => a.tipo).sort()).toEqual(['cnpj', 'cpf', 'cpf', 'email', 'telefone']);
+  });
+
+  it('telefone com DDD sem parênteses e com +55; dígitos crus não contam como telefone', () => {
+    const tipos = (t: string) => detectarPii(t).map((a) => a.tipo);
+    expect(tipos('ligue 11 98765-4321')).toEqual(['telefone']);
+    expect(tipos('ligue +55 11 98765-4321')).toEqual(['telefone']);
+    expect(tipos('ligue +5511987654321')).toEqual([]);
+    expect(tipos('CEP 01310-100, pedido 12345, data 24-12-2026')).toEqual([]);
+    expect(detectarPii('+55 (21) 3333-4444')[0]?.valor).toBe('+55 (21) 3333-4444');
+  });
+
+  it('chave canônica e mascaramento de texto', () => {
+    expect(chavePii({ tipo: 'cpf', valor: '123.456.789-09' })).toBe(chavePii({ tipo: 'cpf', valor: '12345678909' }));
+    expect(chavePii({ tipo: 'telefone', valor: '+55 11 98765-4321' })).toBe(chavePii({ tipo: 'telefone', valor: '(11) 98765-4321' }));
+    expect(chavePii({ tipo: 'email', valor: 'A@B.com' })).toBe('email:a@b.com');
+    expect(mascararPii('CPF 123.456.789-09 e ana@exemplo.com.br; tel (11) 98765-4321.')).toBe(
+      'CPF [cpf ***09] e [email a***@exemplo.com.br]; tel [telefone ***21].',
+    );
+    expect(mascararPii('sem dados')).toBe('sem dados');
   });
 
   it('mascara valores', () => {
