@@ -24,9 +24,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Versão da ferramenta: troque "main" por um SHA de commit (ou uma tag) para builds reproduzíveis.
+  # Versão da ferramenta: v0.1.0 é a tag da versão 0.1.0. Para fixar ainda mais (uma tag pode
+  # ser movida), troque por um SHA de commit; "main" segue a última versão, sem reprodutibilidade.
   AVALIAR_REPO: lucasrmagalhaes/avaliacao-agentes
-  AVALIAR_REF: main
+  AVALIAR_REF: v0.1.0
   # Suíte de casos (YAML/JSON) e baseline versionado, relativos à raiz do seu repositório.
   SUITE: avaliacao/casos.yaml
   BASELINE: avaliacao/baseline.json
@@ -36,7 +37,11 @@ env:
   # Se TRAJETORIAS estiver preenchido, AGENTE é ignorado.
   AGENTE: ./avaliacao/agente.mjs
   TRAJETORIAS: ''
-  # Opções extras repassadas à CLI (ex.: "--min-aprovacao 0.9 --tol-latencia 0.5").
+  # Opções extras repassadas à CLI (ex.: "--min-aprovacao 0.9 --tol-latencia 0.5"), separadas
+  # por espaços; curingas como "*" chegam literais à CLI (sem expansão do shell).
+  # Para gravar também as trajetórias (trajetorias.jsonl e trajetórias no relatorio.json), use
+  # "--salvar-trajetorias". Atenção: o relatorio.json e as trajetórias guardam os dados CRUS,
+  # sem máscara de PII (só .md/.html/comparacao.md mascaram), e vão para o artefato.
   OPCOES_EXTRAS: ''
   SAIDA: relatorios-avaliacao
   # Juiz LLM offline e determinístico. Não troque por um juiz real sem avaliar custo e privacidade.
@@ -50,6 +55,9 @@ jobs:
     steps:
       - name: Checkout do projeto
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # o workflow não faz push: não deixa o GITHUB_TOKEN gravado em .git/config
+          persist-credentials: false
 
       - name: Checkout da ferramenta avaliacao-agentes
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -76,15 +84,15 @@ jobs:
       - name: Rodar a suíte e comparar com o baseline (falha se regredir)
         run: |
           set -euo pipefail
-          args=(run --suite "$SUITE" --baseline "$BASELINE" --saida "$SAIDA" --formatos json,md,html --salvar-trajetorias)
+          args=(run --suite "$SUITE" --baseline "$BASELINE" --saida "$SAIDA" --formatos json,md,html)
           if [ -n "$TRAJETORIAS" ]; then
             args+=(--trajetorias "$TRAJETORIAS")
           else
             args+=(--agente "$AGENTE")
           fi
-          # OPCOES_EXTRAS é dividido em palavras de propósito (várias flags numa variável).
-          # shellcheck disable=SC2206
-          extras=($OPCOES_EXTRAS)
+          # OPCOES_EXTRAS é dividido em palavras por espaços (várias flags numa variável),
+          # sem expansão de curingas: "--tags *" chega como "*" à CLI. Sem eval.
+          read -ra extras <<< "$OPCOES_EXTRAS"
           node .avaliacao-agentes/dist/cli.js "${args[@]}" "${extras[@]}"
 
       - name: Publicar o relatório no resumo do job
@@ -100,3 +108,5 @@ jobs:
           name: relatorios-avaliacao
           path: ${{ env.SAIDA }}/
           if-no-files-found: ignore
+          # relatorio.json (respostaFinal) pode conter PII crua: guarde o artefato por pouco tempo
+          retention-days: 7

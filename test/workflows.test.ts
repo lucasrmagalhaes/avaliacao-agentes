@@ -1,5 +1,7 @@
-import { readFile, readdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { chmod, mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseDocument } from 'yaml';
 import { main, type IO } from '../src/cli/main.js';
@@ -111,9 +113,28 @@ describe('exemplo de GitHub Action', async () => {
     expect(artefato?.with?.path).toBe('${{ env.SAIDA }}/');
   });
 
-  it('o checkout da ferramenta não persiste credenciais', () => {
-    const ferramenta = passos.find((p) => p.with?.repository !== undefined);
+  it('nenhum checkout persiste credenciais (projeto e ferramenta)', () => {
+    const checkouts = passos.filter((p) => p.uses?.startsWith('actions/checkout@'));
+    expect(checkouts.length).toBe(2);
+    for (const c of checkouts) expect(c.with?.['persist-credentials'], c.name).toBe(false);
+    const ferramenta = checkouts.find((p) => p.with?.repository !== undefined);
     expect(ferramenta?.with).toMatchObject({ path: '.avaliacao-agentes', 'persist-credentials': false });
+  });
+
+  it('não publica trajetórias por padrão e guarda o artefato por pouco tempo (PII crua no JSON)', () => {
+    const run = passos.find((p) => p.run?.includes('cli.js'))?.run ?? '';
+    expect(run).not.toContain('--salvar-trajetorias');
+    expect(wf.env?.OPCOES_EXTRAS ?? '').not.toContain('--salvar-trajetorias');
+    const artefato = passos.find((p) => p.uses?.startsWith('actions/upload-artifact@'));
+    const dias = artefato?.with?.['retention-days'];
+    expect(typeof dias).toBe('number');
+    expect(dias as number).toBeGreaterThan(0);
+    expect(dias as number).toBeLessThanOrEqual(7);
+  });
+
+  it('usa a ferramenta num ref fixo (tag v0.1.0) e o juiz mock', () => {
+    expect(wf.env?.AVALIAR_REF).toBe('v0.1.0');
+    expect(wf.env?.AVALIAR_JUIZ).toBe('mock');
   });
 
   it('só usa flags que a CLI conhece', async () => {
@@ -124,5 +145,74 @@ describe('exemplo de GitHub Action', async () => {
     const flags = [...new Set(run.match(/--[a-z][a-z-]+/g) ?? [])];
     expect(flags.length).toBeGreaterThan(5);
     for (const f of flags) expect(ajuda, `flag ${f}`).toMatch(new RegExp(`${f}\\b`));
+  });
+});
+
+/**
+ * Executa o script `run:` do gate com bash, como o runner faz (`bash -eo pipefail`), trocando o
+ * `node` por um stub que só grava os argumentos recebidos (um por linha).
+ */
+async function rodarGate(opcoesExtras: string): Promise<string[]> {
+  const { wf } = await carregar(EXEMPLO);
+  const run = Object.values(wf.jobs ?? {}).flatMap((j) => j.steps ?? []).find((p) => p.run?.includes('cli.js'))?.run ?? '';
+  expect(run).toContain('cli.js');
+  const tmp = await mkdtemp(join(tmpdir(), 'gate-'));
+  const bin = join(tmp, 'bin');
+  const proj = join(tmp, 'projeto');
+  await mkdir(bin);
+  await mkdir(proj);
+  // arquivos no diretório de trabalho: um "*" expandido pelo shell viraria esses nomes
+  for (const f of ['avaliacao', 'relatorios-avaliacao', 'package.json']) await writeFile(join(proj, f), '');
+  const saidaArgs = join(tmp, 'args.txt');
+  await writeFile(join(bin, 'node'), '#!/bin/sh\nfor a in "$@"; do printf \'%s\\n\' "$a"; done > "$ARGS_OUT"\n');
+  await chmod(join(bin, 'node'), 0o755);
+  const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
+    cwd: proj,
+    encoding: 'utf8',
+    env: {
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      ARGS_OUT: saidaArgs,
+      SUITE: 'avaliacao/casos.yaml',
+      BASELINE: 'avaliacao/baseline.json',
+      AGENTE: './avaliacao/agente.mjs',
+      TRAJETORIAS: '',
+      SAIDA: 'relatorios-avaliacao',
+      OPCOES_EXTRAS: opcoesExtras,
+    },
+  });
+  expect(r.status, r.stderr).toBe(0);
+  return (await readFile(saidaArgs, 'utf8')).split('\n').filter((l) => l !== '');
+}
+
+describe.skipIf(process.platform === 'win32')('exemplo de GitHub Action: script do gate executado com bash', () => {
+  it('OPCOES_EXTRAS com "*" chega literal à CLI, sem expansão de curingas (P4)', async () => {
+    const args = await rodarGate('--tags *');
+    const i = args.indexOf('--tags');
+    expect(i, args.join(' ')).toBeGreaterThan(-1);
+    expect(args[i + 1]).toBe('*');
+    expect(args).not.toContain('package.json');
+    expect(args).not.toContain('avaliacao');
+  });
+
+  it('divide OPCOES_EXTRAS por espaços e aceita OPCOES_EXTRAS vazio', async () => {
+    const args = await rodarGate('  --min-aprovacao   0.9 --tol-latencia 0.5  ');
+    expect(args.slice(-4)).toEqual(['--min-aprovacao', '0.9', '--tol-latencia', '0.5']);
+    expect(args.slice(0, 2)).toEqual(['.avaliacao-agentes/dist/cli.js', 'run']);
+    const vazio = await rodarGate('');
+    expect(vazio.at(-1)).toBe('./avaliacao/agente.mjs');
+    expect(vazio).not.toContain('--salvar-trajetorias');
+  });
+});
+
+describe('READMEs: geração local do baseline com juiz mock (P7)', () => {
+  it.each(['README.md', 'README.en.md'])('%s fixa AVALIAR_JUIZ=mock nos comandos de baseline', async (arquivo) => {
+    const texto = await readFile(resolve(arquivo), 'utf8');
+    expect(texto).toContain('AVALIAR_JUIZ=mock node .avaliacao-agentes/dist/cli.js baseline --suite avaliacao/casos.yaml');
+    // todo comando "avaliar baseline --suite" em bloco de código roda com o juiz mock
+    const comandos = texto.split('\n').filter((l) => /^(\S+=\S+\s+)*(avaliar|node \S*cli\.js) baseline --suite/.test(l));
+    expect(comandos.length).toBeGreaterThan(1);
+    for (const c of comandos) expect(c, arquivo).toMatch(/^AVALIAR_JUIZ=mock /);
+    // o ref fixo do exemplo é documentado
+    expect(texto).toMatch(/\| `AVALIAR_REF` \| `v0\.1\.0` \|/);
   });
 });
