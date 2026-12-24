@@ -106,8 +106,9 @@ export async function executarSuite(o: OpcoesRunner): Promise<Relatorio> {
   let casos = o.tags?.length ? o.suite.casos.filter((c) => c.tags.some((t) => o.tags?.includes(t))) : o.suite.casos;
   if (o.trajetorias) {
     // Com trajetórias gravadas, avalia apenas os casos que têm trajetória correspondente.
+    // Se nenhum sobrar, devolve um relatório com 0 casos: quem chama decide se isso é erro
+    // (a CLI sai com código 2, salvo com --permitir-vazio).
     casos = casos.filter((c) => gravadas.has(c.id));
-    if (casos.length === 0) throw new Error('nenhuma trajetória gravada corresponde aos casos da suíte (verifique o campo casoId)');
   }
 
   const resultados = await emParalelo(casos, o.concorrencia ?? 4, async (caso) => {

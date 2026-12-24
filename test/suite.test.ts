@@ -109,7 +109,10 @@ describe('runner', () => {
     expect(r.casos.map((c) => c.casoId)).toEqual(['a']);
     expect(r.agente).toBe('gravado');
     expect(r.casos[0]?.aprovado).toBe(true);
-    await expect(executarSuite({ suite, trajetorias: [{ ...t, casoId: 'zzz' }] })).rejects.toThrow(/nenhuma trajetória/);
+    // sem nenhuma trajetória correspondente, devolve 0 casos (a CLI decide se é erro)
+    const vazio = await executarSuite({ suite, trajetorias: [{ ...t, casoId: 'zzz' }] });
+    expect(vazio.casos).toEqual([]);
+    expect(vazio.resumo.total).toBe(0);
     await expect(executarSuite({ suite })).rejects.toThrow(/informe um agente/);
     const semNome = await executarSuite({ suite, trajetorias: [{ ...t, agente: undefined }] });
     expect(semNome.agente).toBe('trajetorias-gravadas');
