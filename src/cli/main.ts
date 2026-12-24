@@ -62,6 +62,8 @@ Opções de execução:
                            para o mesmo escopo antes de comparar; um baseline antigo,
                            sem detalhes por caso, é recusado com código 2)
   --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo
+  --permitir-vazio         Aceita execução com 0 casos (ex.: --tags sem nenhum caso
+                           correspondente); sem ela, 0 casos sai com código 2
 
 Tolerâncias (regressão):
   --tol-taxa <v>           Queda absoluta aceitável na aprovação (padrão ${TOLERANCIAS_PADRAO.taxa})
@@ -74,7 +76,7 @@ Tolerâncias (regressão):
 
 Juiz LLM: mock offline por padrão. Para usar Gemini: AVALIAR_JUIZ=gemini e GEMINI_API_KEY
 (ou GOOGLE_API_KEY). A CLI não lê o .env sozinha: use "node --env-file=.env dist/cli.js …".
-Códigos de saída: 0 ok · 1 regressão/abaixo do mínimo · 2 erro de uso.
+Códigos de saída: 0 ok · 1 regressão/abaixo do mínimo · 2 erro de uso ou 0 casos executados.
 `;
 
 const OPCOES = {
@@ -97,6 +99,7 @@ const OPCOES = {
   'tol-latencia': { type: 'string' },
   'tol-casos': { type: 'string' },
   'permitir-removidos': { type: 'boolean' },
+  'permitir-vazio': { type: 'boolean' },
   ajuda: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -206,6 +209,20 @@ interface Execucao {
   excluidos: string[];
 }
 
+/** Mensagem do erro de execução vazia (0 casos), com a causa provável. */
+function motivoVazio(suite: Suite, tags: string[] | undefined, replay: boolean): string {
+  const causas: string[] = [];
+  if (tags?.length) {
+    const disponiveis = [...new Set(suite.casos.flatMap((c) => c.tags))].sort();
+    causas.push(`o filtro --tags "${tags.join(',')}" não corresponde a nenhum caso da suíte (tags disponíveis: ${disponiveis.join(', ') || 'nenhuma'})`);
+  }
+  if (replay) causas.push('nenhuma trajetória gravada corresponde aos casos selecionados da suíte');
+  return (
+    `nenhum caso foi executado: ${causas.join('; ') || 'a suíte ficou vazia após o filtro'}. ` +
+    'Um gate com 0 casos não avalia nada; corrija o filtro ou use --permitir-vazio para aceitar a execução vazia'
+  );
+}
+
 async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string): Promise<Execucao> {
   const caminhoSuite = (v.suite as string | undefined) ?? suitePadrao;
   if (!caminhoSuite) throw new ErroUso('informe --suite <arquivo.yaml|json>');
@@ -231,6 +248,7 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
     tags,
     incluirTrajetorias: salvar,
   });
+  if (relatorio.casos.length === 0 && !v['permitir-vazio']) throw new ErroUso(motivoVazio(suite, tags, Boolean(trajetorias)));
   const executados = new Set(relatorio.casos.map((c) => c.casoId));
   const excluidos = suite.casos.map((c) => c.id).filter((id) => !executados.has(id));
   return { relatorio, suite, ...(tags?.length ? { tags } : {}), excluidos };

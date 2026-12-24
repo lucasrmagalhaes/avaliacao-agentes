@@ -88,6 +88,33 @@ describe('CLI', () => {
     expect(await main(['comparar', '--baseline', b, '--atual', join(dir, 'atual', 'relatorio.json'), '--permitir-removidos'], io().io)).toBe(SAIDA.OK);
   });
 
+  it('0 casos executados (--tags sem correspondência) sai com código 2, salvo com --permitir-vazio (P3)', async () => {
+    const base = resolve('baselines/loja.json');
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', join(dir, 'v'), '--baseline', base, '--tags', 'fretee'], x.io)).toBe(SAIDA.ERRO);
+    expect(x.err()).toContain('nenhum caso foi executado');
+    expect(x.err()).toContain('--tags "fretee"');
+    expect(x.err()).toContain('frete');
+    expect(x.err()).toContain('--permitir-vazio');
+    expect(x.out()).not.toContain('nenhuma regressão');
+    // sem --baseline também falha, e o baseline não é gerado a partir de 0 casos
+    expect(await main(['run', '--suite', SUITE, '--saida', join(dir, 'v'), '--tags', 'fretee'], io().io)).toBe(SAIDA.ERRO);
+    expect(await main(['baseline', '--suite', SUITE, '--saida', join(dir, 'b.json'), '--tags', 'fretee'], io().io)).toBe(SAIDA.ERRO);
+    await expect(readFile(join(dir, 'b.json'), 'utf8')).rejects.toThrow();
+    // com a flag explícita, a execução vazia é aceita
+    const y = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', join(dir, 'v'), '--baseline', base, '--tags', 'fretee', '--permitir-vazio'], y.io)).toBe(SAIDA.OK);
+    expect(y.out()).toContain('aprovados: 0/0');
+    expect(y.err()).not.toContain('nenhum caso foi executado');
+    // replay sem nenhuma trajetória correspondente também é execução vazia
+    const linha = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).split('\n')[0] ?? '';
+    const orfa = join(dir, 'orfa.jsonl');
+    await writeFile(orfa, JSON.stringify({ ...JSON.parse(linha), casoId: 'caso-inexistente' }) + '\n');
+    const z = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', orfa, '--saida', join(dir, 'v')], z.io)).toBe(SAIDA.ERRO);
+    expect(z.err()).toContain('nenhuma trajetória gravada corresponde');
+  });
+
   it('--trajetorias parciais: baseline filtrado, sem falsa remoção; baseline antigo é recusado com exit 2', async () => {
     const linhas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n').slice(0, 3);
     const sub = join(dir, 'sub3.jsonl');
