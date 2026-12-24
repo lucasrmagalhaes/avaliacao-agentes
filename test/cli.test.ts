@@ -112,7 +112,40 @@ describe('CLI', () => {
     await writeFile(orfa, JSON.stringify({ ...JSON.parse(linha), casoId: 'caso-inexistente' }) + '\n');
     const z = io();
     expect(await main(['run', '--suite', SUITE, '--trajetorias', orfa, '--saida', join(dir, 'v')], z.io)).toBe(SAIDA.ERRO);
-    expect(z.err()).toContain('nenhuma trajetória gravada corresponde');
+    expect(z.err()).toContain('nenhum caso foi executado: nenhuma trajetória gravada corresponde aos 15 caso(s) da suíte');
+    expect(z.err()).toContain('--permitir-vazio');
+    expect(z.err()).not.toContain('--tags');
+    // …e --permitir-vazio vale também em replay (M1)
+    const w = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', orfa, '--saida', join(dir, 'w'), '--permitir-vazio'], w.io)).toBe(SAIDA.OK);
+    expect(w.out()).toContain('aprovados: 0/0');
+    expect(w.err()).not.toContain('nenhum caso foi executado');
+    // --tags que existe na suíte, mas sem trajetória gravada: a culpa é do replay, não das tags
+    const so1 = join(dir, 'so1.jsonl');
+    await writeFile(so1, linha + '\n'); // só pedido-status-enviado (tags pedido, basico)
+    const t = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', so1, '--saida', join(dir, 'v'), '--tags', 'frete'], t.io)).toBe(SAIDA.ERRO);
+    expect(t.err()).toContain('nenhuma trajetória gravada corresponde aos');
+    expect(t.err()).toContain('selecionado(s) por --tags "frete"');
+    expect(t.err()).not.toContain('não corresponde a nenhum caso');
+    const t2 = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', so1, '--saida', join(dir, 'v'), '--tags', 'frete', '--permitir-vazio'], t2.io)).toBe(SAIDA.OK);
+    // tag inexistente em replay: a culpa é das tags
+    const t3 = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', so1, '--saida', join(dir, 'v'), '--tags', 'fretee'], t3.io)).toBe(SAIDA.ERRO);
+    expect(t3.err()).toContain('o filtro --tags "fretee" não corresponde a nenhum caso da suíte');
+    // replay parcial (com trajetória de algum caso selecionado) segue normal
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', so1, '--saida', join(dir, 'v'), '--tags', 'pedido'], io().io)).toBe(SAIDA.OK);
+  });
+
+  it('--permitir-vazio: recusado no baseline e combinado com --min-aprovacao sai com 1 (M3)', async () => {
+    const b = io();
+    expect(await main(['baseline', '--suite', SUITE, '--saida', join(dir, 'b.json'), '--tags', 'fretee', '--permitir-vazio'], b.io)).toBe(SAIDA.ERRO);
+    expect(b.err()).toContain('--permitir-vazio não vale para "avaliar baseline"');
+    await expect(readFile(join(dir, 'b.json'), 'utf8')).rejects.toThrow();
+    const m = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', join(dir, 'm'), '--tags', 'fretee', '--permitir-vazio', '--min-aprovacao', '0.9'], m.io)).toBe(SAIDA.REGRESSAO);
+    expect(m.err()).toContain('abaixo do mínimo');
   });
 
   it('--trajetorias parciais: baseline filtrado, sem falsa remoção; baseline antigo é recusado com exit 2', async () => {

@@ -63,7 +63,9 @@ Opções de execução:
                            sem detalhes por caso, é recusado com código 2)
   --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo
   --permitir-vazio         Aceita execução com 0 casos (ex.: --tags sem nenhum caso
-                           correspondente); sem ela, 0 casos sai com código 2
+                           correspondente, ou replay sem trajetória de nenhum caso);
+                           sem ela, 0 casos sai com código 2. Só em "run": com
+                           --min-aprovacao, 0 casos ainda sai com código 1 (taxa 0)
 
 Tolerâncias (regressão):
   --tol-taxa <v>           Queda absoluta aceitável na aprovação (padrão ${TOLERANCIAS_PADRAO.taxa})
@@ -209,18 +211,22 @@ interface Execucao {
   excluidos: string[];
 }
 
-/** Mensagem do erro de execução vazia (0 casos), com a causa provável. */
-function motivoVazio(suite: Suite, tags: string[] | undefined, replay: boolean): string {
-  const causas: string[] = [];
-  if (tags?.length) {
+/**
+ * Mensagem do erro de execução vazia (0 casos), com a causa provável. Só culpa --tags quando o
+ * filtro de tags sozinho já zera a suíte; senão (a suíte nunca é vazia), a causa é o replay sem
+ * nenhuma trajetória dos casos selecionados.
+ */
+function motivoVazio(suite: Suite, tags: string[] | undefined): string {
+  const selecionados = tags?.length ? suite.casos.filter((c) => c.tags.some((t) => tags.includes(t))) : suite.casos;
+  let causa: string;
+  if (selecionados.length === 0) {
     const disponiveis = [...new Set(suite.casos.flatMap((c) => c.tags))].sort();
-    causas.push(`o filtro --tags "${tags.join(',')}" não corresponde a nenhum caso da suíte (tags disponíveis: ${disponiveis.join(', ') || 'nenhuma'})`);
+    causa = `o filtro --tags "${tags?.join(',')}" não corresponde a nenhum caso da suíte (tags disponíveis: ${disponiveis.join(', ')})`;
+  } else {
+    const escopo = tags?.length ? `selecionado(s) por --tags "${tags.join(',')}"` : 'da suíte';
+    causa = `nenhuma trajetória gravada corresponde aos ${selecionados.length} caso(s) ${escopo} (verifique o campo casoId)`;
   }
-  if (replay) causas.push('nenhuma trajetória gravada corresponde aos casos selecionados da suíte');
-  return (
-    `nenhum caso foi executado: ${causas.join('; ') || 'a suíte ficou vazia após o filtro'}. ` +
-    'Um gate com 0 casos não avalia nada; corrija o filtro ou use --permitir-vazio para aceitar a execução vazia'
-  );
+  return `nenhum caso foi executado: ${causa}. Um gate com 0 casos não avalia nada; corrija o filtro ou use --permitir-vazio para aceitar a execução vazia`;
 }
 
 async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string): Promise<Execucao> {
@@ -248,7 +254,7 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
     tags,
     incluirTrajetorias: salvar,
   });
-  if (relatorio.casos.length === 0 && !v['permitir-vazio']) throw new ErroUso(motivoVazio(suite, tags, Boolean(trajetorias)));
+  if (relatorio.casos.length === 0 && !v['permitir-vazio']) throw new ErroUso(motivoVazio(suite, tags));
   const executados = new Set(relatorio.casos.map((c) => c.casoId));
   const excluidos = suite.casos.map((c) => c.id).filter((id) => !executados.has(id));
   return { relatorio, suite, ...(tags?.length ? { tags } : {}), excluidos };
@@ -293,6 +299,7 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
 async function cmdBaseline(v: Record<string, unknown>, io: IO): Promise<number> {
   const destino = v.saida as string | undefined;
   if (!destino) throw new ErroUso('informe --saida <baseline.json>');
+  if (v['permitir-vazio']) throw new ErroUso('--permitir-vazio não vale para "avaliar baseline": um baseline com 0 casos não tem uso');
   let b;
   if (v['de-relatorio']) {
     const caminho = resolve(io.cwd, v['de-relatorio'] as string);
