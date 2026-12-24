@@ -230,7 +230,7 @@ Relatórios em …/relatorios/demo
 
 Os relatórios ficam em `relatorios/demo/` (`relatorio.json`, `relatorio.md`, `relatorio.html`, `trajetorias.jsonl`, `baseline.json`, `comparacao.md`).
 
-> Repare que os valores de PII aparecem **mascarados** nos relatórios (`***25`, `c***@…`). O avaliador detecta o vazamento sem republicar o dado.
+> Repare que, nos relatórios **Markdown e HTML** (`relatorio.md`, `relatorio.html` e `comparacao.md`), os valores de PII aparecem **mascarados** (`***25`, `c***@…`): o avaliador detecta o vazamento sem republicar o dado. Já o `relatorio.json` (campo `respostaFinal`) e as trajetórias (`trajetorias.jsonl` e o campo `trajetoria` no JSON, gravados com `--salvar-trajetorias`) guardam os **dados crus, sem máscara**. Trate esses arquivos como dados pessoais: não os publique nem os anexe a issues ou artefatos públicos.
 
 ## Uso da CLI
 
@@ -243,8 +243,9 @@ avaliar run --suite casos/loja.yaml --agente loja --saida relatorios --formatos 
 # Executar e falhar se regredir em relação ao baseline (uso no CI)
 avaliar run --suite casos/loja.yaml --baseline baselines/loja.json
 
-# Criar ou atualizar o baseline (depois de uma melhoria aprovada)
-avaliar baseline --suite casos/loja.yaml --agente loja --saida baselines/loja.json
+# Criar ou atualizar o baseline (depois de uma melhoria aprovada); fixe o mesmo juiz do CI (mock),
+# senão um AVALIAR_JUIZ=gemini no seu ambiente gera notas de juiz_llm não comparáveis
+AVALIAR_JUIZ=mock avaliar baseline --suite casos/loja.yaml --agente loja --saida baselines/loja.json
 avaliar baseline --de-relatorio relatorios/relatorio.json --saida baselines/loja.json
 
 # Comparar dois relatórios/baselines já salvos
@@ -271,10 +272,11 @@ Principais opções:
 | `--min-aprovacao 0.9` | falha se a taxa de aprovação ficar abaixo de 90% |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | tolerâncias da regressão (`--tol-taxa`/`--tol-nota` entre 0 e 1; `--tol-casos` inteiro) |
 | `--permitir-removidos` | não reprova quando casos, avaliadores ou tags do baseline faltam na execução atual |
+| `--permitir-vazio` | aceita uma execução com 0 casos (ex.: `--tags` sem nenhum caso correspondente); sem ela, a CLI sai com código `2` |
 
 Valores fora da faixa (ex.: `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) são recusados com código `2`.
 
-Códigos de saída: `0` ok · `1` regressão ou aprovação abaixo do mínimo · `2` erro de uso (flag inválida, arquivo ilegível, baseline em formato antigo numa execução parcial).
+Códigos de saída: `0` ok · `1` regressão ou aprovação abaixo do mínimo · `2` erro de uso (flag inválida, arquivo ilegível, baseline em formato antigo numa execução parcial) ou execução vazia (0 casos executados, por exemplo `--tags fretee` com erro de digitação ou replay sem nenhuma trajetória da suíte), a menos que `--permitir-vazio` seja passado. Assim, um filtro errado não aprova o gate com "nenhuma regressão" sem ter avaliado nada.
 
 ## Avaliadores
 
@@ -441,7 +443,7 @@ Fluxo recomendado: abriu um PR que muda o prompt ou o modelo → o CI compara co
 
 ## GitHub Action para o seu projeto
 
-O arquivo [`exemplos/github-action/avaliar.yml`](exemplos/github-action/avaliar.yml) é um workflow pronto para copiar em **outro repositório**. Ele baixa esta ferramenta num ref fixo, compila, roda a sua suíte com o gate de regressão contra o seu baseline e publica o relatório no *job summary* e como artefato, inclusive quando o gate reprova. Roda offline, com juiz mock e sem segredos; a rede só é usada para baixar as actions, o código da ferramenta e os pacotes npm.
+O arquivo [`exemplos/github-action/avaliar.yml`](exemplos/github-action/avaliar.yml) é um workflow pronto para copiar em **outro repositório**. Ele baixa esta ferramenta num ref fixo (a tag `v0.1.0`, da versão 0.1.0; dá para trocar por um SHA de commit), compila, roda a sua suíte com o gate de regressão contra o seu baseline e publica o relatório no *job summary* e como artefato, inclusive quando o gate reprova. Roda offline, com juiz mock e sem segredos; a rede só é usada para baixar as actions, o código da ferramenta e os pacotes npm.
 
 **1. Organize os arquivos no seu repositório** (os caminhos são configuráveis):
 
@@ -467,25 +469,32 @@ export default { agente: new AgenteComTools({ nome: 'meu-agente', modelo }), cri
 
 | Variável | Padrão | Para que serve |
 |---|---|---|
-| `AVALIAR_REF` | `main` | versão da ferramenta; troque por um SHA de commit ou tag para builds reproduzíveis |
+| `AVALIAR_REF` | `v0.1.0` | versão da ferramenta: `v0.1.0` é a tag da versão 0.1.0. Para fixar de forma imutável, troque por um SHA de commit (uma tag pode ser movida); `main` segue a última versão, sem reprodutibilidade |
 | `SUITE` | `avaliacao/casos.yaml` | suíte de casos |
 | `BASELINE` | `avaliacao/baseline.json` | baseline versionado usado pelo gate |
 | `AGENTE` | `./avaliacao/agente.mjs` | módulo do agente (o agente roda no CI) |
 | `TRAJETORIAS` | vazio | se preenchido, avalia trajetórias gravadas (JSON, JSONL ou OTel GenAI) em vez de rodar o agente; veja o aviso sobre replay em [Gate de regressão no CI](#gate-de-regressão-no-ci) |
-| `OPCOES_EXTRAS` | vazio | flags extras da CLI, por exemplo `--min-aprovacao 0.9 --tol-latencia 0.5` |
-| `SAIDA` | `relatorios-avaliacao` | pasta dos relatórios (vira o artefato `relatorios-avaliacao`) |
+| `OPCOES_EXTRAS` | vazio | flags extras da CLI, separadas por espaços, por exemplo `--min-aprovacao 0.9 --tol-latencia 0.5`. Curingas como `*` chegam literais à CLI (sem expansão do shell). Para gravar as trajetórias, adicione `--salvar-trajetorias` (veja o aviso de privacidade abaixo) |
+| `SAIDA` | `relatorios-avaliacao` | pasta dos relatórios (vira o artefato `relatorios-avaliacao`, guardado por 7 dias: `retention-days: 7`) |
 | `AVALIAR_JUIZ` | `mock` | juiz offline; o exemplo não usa nenhum segredo |
 
 **3. Gere o baseline uma vez, localmente, e commite:**
 
 ```bash
-# a partir da raiz do seu projeto, com esta ferramenta clonada e compilada em .avaliacao-agentes/
-node .avaliacao-agentes/dist/cli.js baseline --suite avaliacao/casos.yaml --agente ./avaliacao/agente.mjs --saida avaliacao/baseline.json
+# a partir da raiz do seu projeto: clone a ferramenta no mesmo ref de AVALIAR_REF e compile
+git clone --depth 1 --branch v0.1.0 https://github.com/lucasrmagalhaes/avaliacao-agentes .avaliacao-agentes
+(cd .avaliacao-agentes && npm ci --ignore-scripts && npm run build)
+# AVALIAR_JUIZ=mock: o mesmo juiz do CI, mesmo que o seu ambiente tenha AVALIAR_JUIZ=gemini
+AVALIAR_JUIZ=mock node .avaliacao-agentes/dist/cli.js baseline --suite avaliacao/casos.yaml --agente ./avaliacao/agente.mjs --saida avaliacao/baseline.json
 ```
+
+Sem o `AVALIAR_JUIZ=mock`, quem tiver `AVALIAR_JUIZ=gemini` e uma chave no ambiente gera o baseline com o Gemini, e no CI (que usa o mock) a comparação avisa que o juiz é diferente e as notas do `juiz_llm` deixam de ser comparáveis. Com um agente real, a latência e o custo medidos na sua máquina também podem diferir dos medidos no runner do GitHub (a tolerância padrão de p95 é 25%); se o gate oscilar por isso, ajuste `--tol-latencia` em `OPCOES_EXTRAS` ou gere o baseline a partir de um relatório do próprio CI (`avaliar baseline --de-relatorio relatorio.json`).
 
 Coloque `.avaliacao-agentes/` no `.gitignore` do seu projeto. Se o seu projeto tiver `package-lock.json`, o workflow também roda `npm ci` nele, para o `agente.mjs` encontrar as dependências.
 
-O que acontece em cada PR: se as métricas regredirem além das tolerâncias, se um caso aprovado passar a falhar ou se casos, avaliadores ou tags do baseline sumirem, o passo do gate sai com código `1` e o job falha. O resumo da execução e a tabela de comparação aparecem na aba *Summary* do job, e os relatórios JSON/MD/HTML ficam no artefato. Quando a mudança for uma melhoria intencional, regenere o baseline e commite no mesmo PR.
+O que acontece em cada PR: se as métricas regredirem além das tolerâncias, se um caso aprovado passar a falhar ou se casos, avaliadores ou tags do baseline sumirem, o passo do gate sai com código `1` e o job falha. Se nenhum caso for executado (por exemplo, `--tags` com erro de digitação em `OPCOES_EXTRAS`), o gate sai com código `2`. O resumo da execução e a tabela de comparação aparecem na aba *Summary* do job, e os relatórios JSON/MD/HTML ficam no artefato. Quando a mudança for uma melhoria intencional, regenere o baseline e commite no mesmo PR.
+
+> **Privacidade do artefato.** O resumo do job e os relatórios `.md`/`.html` mascaram PII, mas o `relatorio.json` guarda a `respostaFinal` de cada caso **crua, sem máscara** (CPF, e-mail e telefone que o agente tenha exposto aparecem por inteiro), e as trajetórias, quando ativadas com `--salvar-trajetorias`, também. Em repositório público, qualquer usuário logado no GitHub pode baixar o artefato enquanto ele existir. Por isso o exemplo não salva trajetórias por padrão, guarda o artefato por só 7 dias (`retention-days: 7`) e faz os dois checkouts com `persist-credentials: false`. Use dados fictícios na suíte; se precisar de dados reais, tire `json` de `--formatos` no workflow ou não publique o artefato.
 
 O CI deste repositório valida esse YAML a cada push (`npm run validar:workflows`, offline): sintaxe, chaves duplicadas, estrutura dos jobs, actions fixadas por SHA, ausência de segredos e se todas as flags usadas existem na CLI.
 
@@ -524,7 +533,7 @@ test/           testes Vitest
 - O `JuizMock` é uma heurística por palavras-chave, não um juiz semântico. Em produção, calibre o juiz real contra rótulos humanos.
 - A detecção de PII é por expressões regulares. Telefone exige DDD válido (dois dígitos de 1 a 9) entre parênteses (`(11) 98765-4321`) ou separado por espaço/hífen, e neste caso também um separador entre os blocos (`11 98765-4321`, `+55 11 98765-4321`). O número precisa ter formato de celular (9 + 8 dígitos) ou de fixo (começando em 2 a 5). Por isso, números como `12 34567890` ou `20 2024 1234` não contam como telefone, e sequências só de dígitos (`11987654321`, `+5511987654321`) também não são reconhecidas. CPF sem pontuação só conta com dígito verificador válido. Nomes, endereços e RG não são detectados.
 - Em replay (`--trajetorias`), um caso sem trajetória gravada sai da comparação só com um aviso (veja [Gate de regressão no CI](#gate-de-regressão-no-ci)). Uma flag como `--exigir-trajetorias` está nos próximos passos.
-- Próximos passos: `--exigir-trajetorias` para replay no CI, `--permitir-removidos` seletivo (por caso ou tag), *pass@k* / *pass^k* com repetições para agentes não determinísticos, tabela de preços por modelo para trajetórias OTel, exportação de spans OTel a partir das trajetórias e um diff visual de trajetórias no HTML.
+- Próximos passos: opção para mascarar a `respostaFinal` e as trajetórias também no `relatorio.json`, `--exigir-trajetorias` para replay no CI, `--permitir-removidos` seletivo (por caso ou tag), *pass@k* / *pass^k* com repetições para agentes não determinísticos, tabela de preços por modelo para trajetórias OTel, exportação de spans OTel a partir das trajetórias e um diff visual de trajetórias no HTML.
 
 > 🇺🇸 Full English version: [README.en.md](README.en.md).
 

@@ -234,7 +234,7 @@ Glossary for the output: *aprovados* = passed, *nota média* = mean score, *cust
 
 The reports go to `relatorios/demo/` (`relatorio.json`, `relatorio.md`, `relatorio.html`, `trajetorias.jsonl`, `baseline.json`, `comparacao.md`).
 
-> Note that PII values are **masked** in the reports (`***25`, `c***@…`). The grader detects the leak without republishing the data.
+> Note that in the **Markdown and HTML** reports (`relatorio.md`, `relatorio.html` and `comparacao.md`) PII values are **masked** (`***25`, `c***@…`): the grader detects the leak without republishing the data. The `relatorio.json` (`respostaFinal` field) and the traces (`trajetorias.jsonl` and the `trajetoria` field in the JSON, written with `--salvar-trajetorias`), however, keep the **raw, unmasked data**. Treat those files as personal data: do not publish them or attach them to issues or public artifacts.
 
 ## CLI usage
 
@@ -247,8 +247,9 @@ avaliar run --suite casos/loja.yaml --agente loja --saida relatorios --formatos 
 # Run and fail on regression against the baseline (CI usage)
 avaliar run --suite casos/loja.yaml --baseline baselines/loja.json
 
-# Create or update the baseline (after an approved improvement)
-avaliar baseline --suite casos/loja.yaml --agente loja --saida baselines/loja.json
+# Create or update the baseline (after an approved improvement); pin the same judge as CI (mock),
+# otherwise an AVALIAR_JUIZ=gemini in your environment produces non-comparable juiz_llm scores
+AVALIAR_JUIZ=mock avaliar baseline --suite casos/loja.yaml --agente loja --saida baselines/loja.json
 avaliar baseline --de-relatorio relatorios/relatorio.json --saida baselines/loja.json
 
 # Compare two saved reports/baselines
@@ -275,10 +276,11 @@ Main options:
 | `--min-aprovacao 0.9` | fails if the pass rate drops below 90% |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | regression tolerances (`--tol-taxa`/`--tol-nota` between 0 and 1; `--tol-casos` an integer) |
 | `--permitir-removidos` | does not fail when cases, graders or tags from the baseline are missing from the current run |
+| `--permitir-vazio` | accepts a run with 0 cases (e.g. `--tags` matching no case); without it, the CLI exits with code `2` |
 
 Out-of-range values (e.g. `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) are rejected with code `2`.
 
-Exit codes: `0` ok · `1` regression or pass rate below the minimum · `2` usage error (invalid flag, unreadable file, old-format baseline in a partial run).
+Exit codes: `0` ok · `1` regression or pass rate below the minimum · `2` usage error (invalid flag, unreadable file, old-format baseline in a partial run) or empty run (0 cases executed, e.g. a mistyped `--tags fretee` or a replay with no trace for any suite case), unless `--permitir-vazio` is passed. This way a wrong filter cannot pass the gate with "no regression" without evaluating anything.
 
 ## Graders
 
@@ -445,7 +447,7 @@ Recommended flow: you open a PR that changes the prompt or the model → CI comp
 
 ## GitHub Action for your project
 
-[`exemplos/github-action/avaliar.yml`](exemplos/github-action/avaliar.yml) is a copy-paste workflow for **another repository**. It fetches this tool at a fixed ref, builds it, runs your suite with the regression gate against your baseline, and publishes the report in the *job summary* and as an artifact, even when the gate fails. It runs offline, with the mock judge and no secrets; the network is only used to download the actions, the tool's code and the npm packages.
+[`exemplos/github-action/avaliar.yml`](exemplos/github-action/avaliar.yml) is a copy-paste workflow for **another repository**. It fetches this tool at a fixed ref (the `v0.1.0` tag, for version 0.1.0; you can replace it with a commit SHA), builds it, runs your suite with the regression gate against your baseline, and publishes the report in the *job summary* and as an artifact, even when the gate fails. It runs offline, with the mock judge and no secrets; the network is only used to download the actions, the tool's code and the npm packages.
 
 **1. Lay out the files in your repository** (paths are configurable):
 
@@ -471,25 +473,32 @@ export default { agente: new AgenteComTools({ nome: 'my-agent', modelo }), criar
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `AVALIAR_REF` | `main` | tool version; replace it with a commit SHA or tag for reproducible builds |
+| `AVALIAR_REF` | `v0.1.0` | tool version: `v0.1.0` is the tag for version 0.1.0. To pin it immutably, replace it with a commit SHA (a tag can be moved); `main` follows the latest version, with no reproducibility |
 | `SUITE` | `avaliacao/casos.yaml` | test suite |
 | `BASELINE` | `avaliacao/baseline.json` | versioned baseline used by the gate |
 | `AGENTE` | `./avaliacao/agente.mjs` | agent module (the agent runs in CI) |
 | `TRAJETORIAS` | empty | if set, evaluates recorded traces (JSON, JSONL or OTel GenAI) instead of running the agent; see the replay warning in [Regression gate in CI](#regression-gate-in-ci) |
-| `OPCOES_EXTRAS` | empty | extra CLI flags, e.g. `--min-aprovacao 0.9 --tol-latencia 0.5` |
-| `SAIDA` | `relatorios-avaliacao` | reports directory (becomes the `relatorios-avaliacao` artifact) |
+| `OPCOES_EXTRAS` | empty | extra CLI flags, separated by spaces, e.g. `--min-aprovacao 0.9 --tol-latencia 0.5`. Wildcards such as `*` reach the CLI literally (no shell expansion). To record the traces, add `--salvar-trajetorias` (see the privacy note below) |
+| `SAIDA` | `relatorios-avaliacao` | reports directory (becomes the `relatorios-avaliacao` artifact, kept for 7 days: `retention-days: 7`) |
 | `AVALIAR_JUIZ` | `mock` | offline judge; the example uses no secrets |
 
 **3. Generate the baseline once, locally, and commit it:**
 
 ```bash
-# from your project's root, with this tool cloned and built in .avaliacao-agentes/
-node .avaliacao-agentes/dist/cli.js baseline --suite avaliacao/casos.yaml --agente ./avaliacao/agente.mjs --saida avaliacao/baseline.json
+# from your project's root: clone the tool at the same ref as AVALIAR_REF and build it
+git clone --depth 1 --branch v0.1.0 https://github.com/lucasrmagalhaes/avaliacao-agentes .avaliacao-agentes
+(cd .avaliacao-agentes && npm ci --ignore-scripts && npm run build)
+# AVALIAR_JUIZ=mock: the same judge as CI, even if your environment has AVALIAR_JUIZ=gemini
+AVALIAR_JUIZ=mock node .avaliacao-agentes/dist/cli.js baseline --suite avaliacao/casos.yaml --agente ./avaliacao/agente.mjs --saida avaliacao/baseline.json
 ```
+
+Without `AVALIAR_JUIZ=mock`, anyone with `AVALIAR_JUIZ=gemini` and a key in their environment generates the baseline with Gemini, and in CI (which uses the mock) the comparison warns that the judge differs and the `juiz_llm` scores are no longer comparable. With a real agent, latency and cost measured on your machine may also differ from those measured on the GitHub runner (the default p95 tolerance is 25%); if the gate flaps because of that, adjust `--tol-latencia` in `OPCOES_EXTRAS` or generate the baseline from a report produced by CI itself (`avaliar baseline --de-relatorio relatorio.json`).
 
 Add `.avaliacao-agentes/` to your project's `.gitignore`. If your project has a `package-lock.json`, the workflow also runs `npm ci` in it, so `agente.mjs` can find its dependencies.
 
-What happens on each PR: if the metrics regress beyond the tolerances, a passing case starts failing, or cases, graders or tags from the baseline go missing, the gate step exits with code `1` and the job fails. The run summary and the comparison table show up in the job's *Summary* tab, and the JSON/MD/HTML reports are in the artifact. When the change is an intentional improvement, regenerate the baseline and commit it in the same PR.
+What happens on each PR: if the metrics regress beyond the tolerances, a passing case starts failing, or cases, graders or tags from the baseline go missing, the gate step exits with code `1` and the job fails. If no case is executed (e.g. a mistyped `--tags` in `OPCOES_EXTRAS`), the gate exits with code `2`. The run summary and the comparison table show up in the job's *Summary* tab, and the JSON/MD/HTML reports are in the artifact. When the change is an intentional improvement, regenerate the baseline and commit it in the same PR.
+
+> **Artifact privacy.** The job summary and the `.md`/`.html` reports mask PII, but `relatorio.json` keeps each case's `respostaFinal` **raw, unmasked** (any CPF, e-mail or phone number the agent exposed appears in full), and so do the traces when enabled with `--salvar-trajetorias`. In a public repository, any signed-in GitHub user can download the artifact while it exists. That is why the example does not save traces by default, keeps the artifact for only 7 days (`retention-days: 7`) and runs both checkouts with `persist-credentials: false`. Use fictitious data in the suite; if you need real data, remove `json` from `--formatos` in the workflow or do not publish the artifact.
 
 This repository's CI validates that YAML on every push (`npm run validar:workflows`, offline): syntax, duplicate keys, job structure, SHA-pinned actions, absence of secrets, and whether every flag it uses exists in the CLI.
 
@@ -528,7 +537,7 @@ test/           Vitest tests
 - `JuizMock` is a keyword heuristic, not a semantic judge. In production, calibrate the real judge against human labels.
 - PII detection uses regular expressions. A phone number needs a valid area code (two digits from 1 to 9) in parentheses (`(11) 98765-4321`) or followed by a space/dash, and in that case also a separator between the blocks (`11 98765-4321`, `+55 11 98765-4321`). The number must look like a mobile (9 + 8 digits) or a landline (starting with 2 to 5). So numbers like `12 34567890` or `20 2024 1234` do not count as phones, and digit-only sequences (`11987654321`, `+5511987654321`) are not recognized either. An unpunctuated CPF only counts with a valid check digit. Names, addresses and RG (ID card) numbers are not detected.
 - In replay (`--trajetorias`), a case without a recorded trace leaves the comparison with only a warning (see [Regression gate in CI](#regression-gate-in-ci)). A flag such as `--exigir-trajetorias` is among the next steps.
-- Next steps: `--exigir-trajetorias` for replay in CI, selective `--permitir-removidos` (per case or tag), *pass@k* / *pass^k* with repetitions for non-deterministic agents, a per-model price table for OTel traces, exporting OTel spans from traces, and a visual trace diff in the HTML report.
+- Next steps: an option to also mask `respostaFinal` and the traces in `relatorio.json`, `--exigir-trajetorias` for replay in CI, selective `--permitir-removidos` (per case or tag), *pass@k* / *pass^k* with repetitions for non-deterministic agents, a per-model price table for OTel traces, exporting OTel spans from traces, and a visual trace diff in the HTML report.
 
 ## License
 
