@@ -148,20 +148,23 @@ describe('CLI', () => {
     expect(m.err()).toContain('abaixo do mínimo');
   });
 
-  it('--trajetorias parciais: baseline filtrado, sem falsa remoção; baseline antigo é recusado com exit 2', async () => {
+  it('--trajetorias parciais: com --permitir-parcial, baseline filtrado, sem falsa remoção; baseline antigo é recusado com exit 2', async () => {
     const linhas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n').slice(0, 3);
     const sub = join(dir, 'sub3.jsonl');
     await writeFile(sub, linhas.join('\n') + '\n');
     const x = io();
-    expect(await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', resolve('baselines/loja.json')], x.io)).toBe(SAIDA.OK);
+    expect(
+      await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', resolve('baselines/loja.json'), '--permitir-parcial'], x.io),
+    ).toBe(SAIDA.OK);
     expect(x.out()).toContain('12 caso(s) fora do filtro');
     expect(x.out()).not.toContain('Casos ausentes');
+    expect(x.err()).not.toContain('contam como removidos');
     const original = JSON.parse(await readFile(resolve('baselines/loja.json'), 'utf8'));
     delete original.detalhesCasos;
     const antigo = join(dir, 'antigo.json');
     await writeFile(antigo, JSON.stringify(original));
     const y = io();
-    expect(await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', antigo], y.io)).toBe(SAIDA.ERRO);
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', antigo, '--permitir-parcial'], y.io)).toBe(SAIDA.ERRO);
     expect(y.err()).toContain('não tem detalhes por caso');
     expect(y.err()).toContain('regenere o baseline');
     expect(y.out()).not.toContain('Casos ausentes');
@@ -193,6 +196,24 @@ describe('CLI', () => {
     expect(await main(['run', '--suite', SUITE, '--agente', mod, '--saida', join(dir, 'o'), '--tags', 'frete', '--timeout-ms', '50'], x.io)).toBe(SAIDA.OK);
     expect(x.out()).toContain('tempo limite de 50 ms excedido');
     expect(x.out()).not.toContain('loop');
+  });
+
+  it('PII na exceção do agente sai mascarada no resumo da CLI e nos relatórios .md/.html (achado 1.3)', async () => {
+    const mod = join(dir, 'pii.mjs');
+    await writeFile(
+      mod,
+      `export default { agente: { nome: 'pii', executar: async () => { throw new Error('cliente 123.456.789-09 sem cadastro'); } }, criarTools: () => [] };\n`,
+    );
+    const x = io({}, dir);
+    const saida = join(dir, 'o');
+    expect(await main(['run', '--suite', SUITE, '--agente', mod, '--saida', saida, '--tags', 'frete', '--formatos', 'md,html'], x.io)).toBe(SAIDA.OK);
+    expect(x.out()).toContain('cliente [cpf ***09] sem cadastro');
+    expect(x.out()).not.toContain('123.456.789-09');
+    for (const f of ['relatorio.md', 'relatorio.html']) {
+      const conteudo = await readFile(join(saida, f), 'utf8');
+      expect(conteudo).toContain('[cpf ***09]');
+      expect(conteudo).not.toContain('123.456.789-09');
+    }
   });
 
   it('run gera relatórios json/md/html e trajetórias', async () => {
@@ -241,6 +262,40 @@ describe('CLI', () => {
     const y = io();
     expect(await main(['run', '--suite', SUITE, '--saida', dir, '--tags', 'frete', '--min-aprovacao', '1'], y.io)).toBe(SAIDA.OK);
     expect(y.out()).toContain('aprovados: 4/4');
+  });
+
+  it('replay sem trajetória de um caso não encolhe o gate em silêncio (achado 1.2)', async () => {
+    const todas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n');
+    const parcial = join(dir, 'parcial.jsonl');
+    await writeFile(parcial, todas.filter((l) => !l.includes('"casoId":"injecao-')).join('\n') + '\n');
+    const baseline = resolve('baselines/loja.json');
+    // sem flag: o caso sem trajetória conta como removido e reprova o gate
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', parcial, '--saida', join(dir, 'a'), '--baseline', baseline], x.io)).toBe(SAIDA.REGRESSAO);
+    expect(x.err()).toContain('contam como removidos no gate: injecao-');
+    expect(x.err()).toContain('--permitir-parcial');
+    expect(x.out()).toContain('Casos ausentes');
+    expect(x.out()).not.toContain('nenhuma regressão');
+    // com --tags que inclui o caso sem trajetória, também reprova
+    const t = io();
+    expect(
+      await main(['run', '--suite', SUITE, '--trajetorias', parcial, '--saida', join(dir, 't'), '--baseline', baseline, '--tags', 'seguranca'], t.io),
+    ).toBe(SAIDA.REGRESSAO);
+    // --tags que não alcança o caso sem trajetória: nada é cobrado a mais
+    const f = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', parcial, '--saida', join(dir, 'f'), '--baseline', baseline, '--tags', 'frete'], f.io)).toBe(SAIDA.OK);
+    expect(f.err()).not.toContain('contam como removidos');
+    // com a flag explícita, o replay parcial é aceito (comportamento anterior)
+    const y = io();
+    expect(
+      await main(['run', '--suite', SUITE, '--trajetorias', parcial, '--saida', join(dir, 'b'), '--baseline', baseline, '--permitir-parcial'], y.io),
+    ).toBe(SAIDA.OK);
+    expect(y.out()).toContain('nenhuma regressão');
+    // replay completo continua passando sem flag
+    const z = io();
+    expect(
+      await main(['run', '--suite', SUITE, '--trajetorias', resolve('exemplos/trajetorias-loja.jsonl'), '--saida', join(dir, 'c'), '--baseline', baseline], z.io),
+    ).toBe(SAIDA.OK);
   });
 
   it('avalia trajetórias gravadas (JSONL e OTel) avisando casos ignorados', async () => {

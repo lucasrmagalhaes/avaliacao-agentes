@@ -22,6 +22,7 @@ import { carregarSuite } from '../suite/carregar.js';
 import type { Suite } from '../suite/esquema.js';
 import { executarSuite } from '../suite/runner.js';
 import { carregarTrajetorias, paraJsonl } from '../trajetoria/importar.js';
+import { mascararPii } from '../util/pii.js';
 
 export interface IO {
   out: (s: string) => void;
@@ -58,9 +59,12 @@ Opções de execução:
   --tags <lista>           Só casos com alguma dessas tags
   --salvar-trajetorias     Grava trajetorias.jsonl e inclui trajetórias no JSON
   --baseline <arq>         Compara com o baseline e sai com código 1 se regredir
-                           (com --tags/--trajetorias parciais, o baseline é filtrado
-                           para o mesmo escopo antes de comparar; um baseline antigo,
-                           sem detalhes por caso, é recusado com código 2)
+                           (com --tags, o baseline é filtrado para o mesmo escopo
+                           antes de comparar; um baseline antigo, sem detalhes por
+                           caso, é recusado com código 2). Em replay, caso selecionado
+                           sem trajetória gravada conta como removido e reprova o gate
+  --permitir-parcial       Com --baseline e --trajetorias, aceita replay parcial: casos
+                           sem trajetória gravada saem do baseline em vez de reprovar
   --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo
   --permitir-vazio         Aceita execução com 0 casos (ex.: --tags sem nenhum caso
                            correspondente, ou replay sem trajetória de nenhum caso);
@@ -102,6 +106,7 @@ const OPCOES = {
   'tol-casos': { type: 'string' },
   'permitir-removidos': { type: 'boolean' },
   'permitir-vazio': { type: 'boolean' },
+  'permitir-parcial': { type: 'boolean' },
   ajuda: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -178,7 +183,7 @@ function resumoTexto(r: Relatorio): string {
     linhas.push('  falhas:');
     for (const c of falhas) {
       const motivos = c.avaliacoes.filter((a) => !a.aprovado).map((a) => `${a.avaliador}: ${a.detalhes}`);
-      linhas.push(`    ✗ ${c.casoId} — ${(c.erro ? [c.erro, ...motivos] : motivos).join(' | ')}`);
+      linhas.push(`    ✗ ${c.casoId} — ${(c.erro ? [mascararPii(c.erro), ...motivos] : motivos).join(' | ')}`);
     }
   }
   return linhas.join('\n') + '\n';
@@ -209,6 +214,8 @@ interface Execucao {
   tags?: string[];
   /** Casos da suíte que não entraram nesta execução (filtro de tags ou sem trajetória). */
   excluidos: string[];
+  /** Casos selecionados (dentro do filtro de tags) que ficaram sem trajetória gravada no replay. */
+  semTrajetoria: string[];
 }
 
 /**
@@ -244,6 +251,10 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
   }
   const salvar = Boolean(v['salvar-trajetorias']);
   const tags = (v.tags as string | undefined)?.split(',').map((t) => t.trim()).filter(Boolean);
+  const idsGravados = new Set(trajetorias?.map((t) => t.casoId));
+  const semTrajetoria = trajetorias
+    ? suite.casos.filter((c) => (!tags?.length || c.tags.some((t) => tags.includes(t))) && !idsGravados.has(c.id)).map((c) => c.id)
+    : [];
   const relatorio = await executarSuite({
     suite,
     ambiente,
@@ -257,7 +268,7 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
   if (relatorio.casos.length === 0 && !v['permitir-vazio']) throw new ErroUso(motivoVazio(suite, tags));
   const executados = new Set(relatorio.casos.map((c) => c.casoId));
   const excluidos = suite.casos.map((c) => c.id).filter((id) => !executados.has(id));
-  return { relatorio, suite, ...(tags?.length ? { tags } : {}), excluidos };
+  return { relatorio, suite, ...(tags?.length ? { tags } : {}), excluidos, semTrajetoria };
 }
 
 async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
@@ -280,7 +291,17 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   }
   if (v.baseline) {
     const completo = await lerBaseline(resolve(io.cwd, v.baseline as string));
-    const filtrado = filtrarBaseline(completo, { excluidos: ex.excluidos, tags: ex.tags });
+    // Replay parcial não encolhe o gate em silêncio: sem --permitir-parcial, caso selecionado sem
+    // trajetória gravada continua no baseline e conta como removido (reprova, salvo --permitir-removidos).
+    let excluidos = ex.excluidos;
+    if (ex.semTrajetoria.length && !v['permitir-parcial']) {
+      const sem = new Set(ex.semTrajetoria);
+      excluidos = excluidos.filter((id) => !sem.has(id));
+      io.err(
+        `✗ ${sem.size} caso(s) sem trajetória gravada contam como removidos no gate: ${ex.semTrajetoria.join(', ')} (use --permitir-parcial para aceitar replay parcial)\n`,
+      );
+    }
+    const filtrado = filtrarBaseline(completo, { excluidos, tags: ex.tags });
     const base = filtrado.baseline;
     const fora = Object.keys(completo.casos).length - Object.keys(base.casos).length;
     if (fora > 0) io.out(`baseline restrito ao escopo desta execução (${fora} caso(s) fora do filtro não entram na comparação)\n`);

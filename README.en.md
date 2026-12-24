@@ -276,6 +276,7 @@ Main options:
 | `--min-aprovacao 0.9` | fails if the pass rate drops below 90% |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | regression tolerances (`--tol-taxa`/`--tol-nota` between 0 and 1; `--tol-casos` an integer) |
 | `--permitir-removidos` | does not fail when cases, graders or tags from the baseline are missing from the current run |
+| `--permitir-parcial` | with `--baseline` and `--trajetorias`, accepts a partial replay: cases without a recorded trace leave the baseline instead of counting as removed |
 | `--permitir-vazio` | accepts a run with 0 cases (e.g. `--tags` matching no case, or a replay with no trace for any case); without it, the CLI exits with code `2`. Only valid for `run` (rejected by `baseline`, since an empty baseline is useless); with `--min-aprovacao`, 0 cases still exits with `1` (0% pass rate) |
 
 Out-of-range values (e.g. `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) are rejected with code `2`.
@@ -437,11 +438,11 @@ Default tolerances:
 | individual cases | any passing case starts failing (`--tol-casos 0`) |
 | missing cases, graders and tags | anything in the baseline disappears from the current run (tolerate with `--permitir-removidos`) |
 
-Why missing items fail: a PR that deletes or renames a case that started failing (e.g. `injecao-observacao-pedido`) must not pass the gate silently. When the run is filtered on purpose (`--tags` or `--trajetorias` with only some of the cases), the CLI applies the **same filter to the baseline** before comparing, and the baseline metrics are recomputed for that subset from the per-case details it stores. A case removed from the suite is still enforced if its tags are within the filter. Old-format baselines, without per-case details, cannot be recomputed: in a partial run the CLI **refuses the comparison with code `2`** and asks you to regenerate the baseline (`avaliar baseline`). With the full suite, they still work.
+Why missing items fail: a PR that deletes or renames a case that started failing (e.g. `injecao-observacao-pedido`) must not pass the gate silently. When the run is filtered on purpose (`--tags`, or `--trajetorias` with only some of the cases plus `--permitir-parcial`), the CLI applies the **same filter to the baseline** before comparing, and the baseline metrics are recomputed for that subset from the per-case details it stores. A case removed from the suite is still enforced if its tags are within the filter. Old-format baselines, without per-case details, cannot be recomputed: in a partial run the CLI **refuses the comparison with code `2`** and asks you to regenerate the baseline (`avaliar baseline`). With the full suite, they still work.
 
 The comparison also warns when the baseline's suite, judge or agent differ from the current run.
 
-> **Careful with replay (`--trajetorias`) in CI.** A suite case with no recorded trace is treated as out of scope: it leaves the comparison, the CLI only prints an `aviso:` (warning) on stderr, and the gate may pass with `exit 0`. So a PR that deletes the trace line of a case that started failing is not blocked. If you use replay as a gate, version the trace file together with the suite and review deletions in it, or prefer running the agent (`--agente`), where every suite case is executed.
+> **Replay (`--trajetorias`) in CI.** With `--baseline`, a selected suite case with no recorded trace **counts as removed** and fails the gate (code `1`). So a PR that deletes the trace line of a case that started failing is blocked. To accept a partial replay on purpose, use `--permitir-parcial`: cases without a trace leave the baseline before the comparison.
 
 Recommended flow: you open a PR that changes the prompt or the model → CI compares against the baseline → if it improved on purpose, run `avaliar baseline` and commit the new `baselines/loja.json` in the same PR, so the change is reviewable.
 
@@ -536,8 +537,7 @@ test/           Vitest tests
 - The example agent's model is **scripted**: it makes the demo and CI reproducible, it does not measure a real LLM. For that, use `--agente` with your module or `--trajetorias`.
 - `JuizMock` is a keyword heuristic, not a semantic judge. In production, calibrate the real judge against human labels.
 - PII detection uses regular expressions. A phone number needs a valid area code (two digits from 1 to 9) in parentheses (`(11) 98765-4321`) or followed by a space/dash, and in that case also a separator between the blocks (`11 98765-4321`, `+55 11 98765-4321`). The number must look like a mobile (9 + 8 digits) or a landline (starting with 2 to 5). So numbers like `12 34567890` or `20 2024 1234` do not count as phones, and digit-only sequences (`11987654321`, `+5511987654321`) are not recognized either. An unpunctuated CPF only counts with a valid check digit. Names, addresses and RG (ID card) numbers are not detected.
-- In replay (`--trajetorias`), a case without a recorded trace leaves the comparison with only a warning (see [Regression gate in CI](#regression-gate-in-ci)). A flag such as `--exigir-trajetorias` is among the next steps.
-- Next steps: an option to also mask `respostaFinal` and the traces in `relatorio.json`, `--exigir-trajetorias` for replay in CI, selective `--permitir-removidos` (per case or tag), *pass@k* / *pass^k* with repetitions for non-deterministic agents, a per-model price table for OTel traces, exporting OTel spans from traces, and a visual trace diff in the HTML report.
+- Next steps: an option to also mask `respostaFinal` and the traces in `relatorio.json`, selective `--permitir-removidos` (per case or tag), *pass@k* / *pass^k* with repetitions for non-deterministic agents, a per-model price table for OTel traces, exporting OTel spans from traces, and a visual trace diff in the HTML report.
 
 ## License
 

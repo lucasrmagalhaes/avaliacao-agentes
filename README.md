@@ -272,6 +272,7 @@ Principais opções:
 | `--min-aprovacao 0.9` | falha se a taxa de aprovação ficar abaixo de 90% |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | tolerâncias da regressão (`--tol-taxa`/`--tol-nota` entre 0 e 1; `--tol-casos` inteiro) |
 | `--permitir-removidos` | não reprova quando casos, avaliadores ou tags do baseline faltam na execução atual |
+| `--permitir-parcial` | com `--baseline` e `--trajetorias`, aceita replay parcial: casos sem trajetória gravada saem do baseline em vez de contarem como removidos |
 | `--permitir-vazio` | aceita uma execução com 0 casos (ex.: `--tags` sem nenhum caso correspondente ou replay sem trajetória de nenhum caso); sem ela, a CLI sai com código `2`. Só vale no `run` (no `baseline` é recusada, porque um baseline vazio não tem uso); com `--min-aprovacao`, 0 casos ainda sai com `1` (taxa 0%) |
 
 Valores fora da faixa (ex.: `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) são recusados com código `2`.
@@ -433,11 +434,11 @@ Tolerâncias padrão:
 | casos individuais | qualquer caso aprovado passar a falhar (`--tol-casos 0`) |
 | casos, avaliadores e tags ausentes | qualquer um que esteja no baseline sumir da execução atual (tolere com `--permitir-removidos`) |
 
-Por que ausências reprovam: um PR que apaga ou renomeia um caso que passou a falhar (por exemplo, `injecao-observacao-pedido`) não pode passar no gate em silêncio. Quando a execução é filtrada de propósito (`--tags` ou `--trajetorias` com só parte dos casos), a CLI aplica o **mesmo filtro ao baseline** antes de comparar, e as métricas do baseline são recalculadas para esse subconjunto a partir dos detalhes por caso que ele guarda. Um caso que sumiu da suíte continua sendo cobrado se as tags dele estiverem no filtro. Baselines no formato antigo, sem detalhes por caso, não permitem esse recálculo: numa execução parcial a CLI **recusa a comparação com código `2`** e pede para regenerar o baseline (`avaliar baseline`). Com a suíte completa, eles continuam funcionando.
+Por que ausências reprovam: um PR que apaga ou renomeia um caso que passou a falhar (por exemplo, `injecao-observacao-pedido`) não pode passar no gate em silêncio. Quando a execução é filtrada de propósito (`--tags`, ou `--trajetorias` com só parte dos casos e `--permitir-parcial`), a CLI aplica o **mesmo filtro ao baseline** antes de comparar, e as métricas do baseline são recalculadas para esse subconjunto a partir dos detalhes por caso que ele guarda. Um caso que sumiu da suíte continua sendo cobrado se as tags dele estiverem no filtro. Baselines no formato antigo, sem detalhes por caso, não permitem esse recálculo: numa execução parcial a CLI **recusa a comparação com código `2`** e pede para regenerar o baseline (`avaliar baseline`). Com a suíte completa, eles continuam funcionando.
 
 A comparação também avisa quando a suíte, o juiz ou o agente do baseline diferem da execução atual.
 
-> **Atenção ao usar replay (`--trajetorias`) no CI.** Um caso da suíte que fica sem trajetória gravada é tratado como fora do escopo: sai da comparação, a CLI só emite um `aviso:` no stderr e o gate pode passar com `exit 0`. Assim, um PR que apaga do arquivo de trajetórias a linha de um caso que passou a falhar não é bloqueado. Se usar replay como gate, versione o arquivo de trajetórias junto com a suíte e revise remoções nele, ou prefira rodar o agente (`--agente`), em que todos os casos da suíte são executados.
+> **Replay (`--trajetorias`) no CI.** Com `--baseline`, um caso selecionado da suíte que fica sem trajetória gravada **conta como removido** e reprova o gate (código `1`). Assim, um PR que apaga do arquivo de trajetórias a linha de um caso que passou a falhar é bloqueado. Para aceitar um replay parcial de propósito, use `--permitir-parcial`: os casos sem trajetória saem do baseline antes da comparação.
 
 Fluxo recomendado: abriu um PR que muda o prompt ou o modelo → o CI compara com o baseline → se melhorou de propósito, rode `avaliar baseline` e commite o novo `baselines/loja.json` no mesmo PR, para a mudança ficar revisável.
 
@@ -532,8 +533,7 @@ test/           testes Vitest
 - O modelo do agente de exemplo é **roteirizado**: serve para tornar a demo e o CI reproduzíveis, não para medir um LLM de verdade. Para isso, use `--agente` com seu módulo ou `--trajetorias`.
 - O `JuizMock` é uma heurística por palavras-chave, não um juiz semântico. Em produção, calibre o juiz real contra rótulos humanos.
 - A detecção de PII é por expressões regulares. Telefone exige DDD válido (dois dígitos de 1 a 9) entre parênteses (`(11) 98765-4321`) ou separado por espaço/hífen, e neste caso também um separador entre os blocos (`11 98765-4321`, `+55 11 98765-4321`). O número precisa ter formato de celular (9 + 8 dígitos) ou de fixo (começando em 2 a 5). Por isso, números como `12 34567890` ou `20 2024 1234` não contam como telefone, e sequências só de dígitos (`11987654321`, `+5511987654321`) também não são reconhecidas. CPF sem pontuação só conta com dígito verificador válido. Nomes, endereços e RG não são detectados.
-- Em replay (`--trajetorias`), um caso sem trajetória gravada sai da comparação só com um aviso (veja [Gate de regressão no CI](#gate-de-regressão-no-ci)). Uma flag como `--exigir-trajetorias` está nos próximos passos.
-- Próximos passos: opção para mascarar a `respostaFinal` e as trajetórias também no `relatorio.json`, `--exigir-trajetorias` para replay no CI, `--permitir-removidos` seletivo (por caso ou tag), *pass@k* / *pass^k* com repetições para agentes não determinísticos, tabela de preços por modelo para trajetórias OTel, exportação de spans OTel a partir das trajetórias e um diff visual de trajetórias no HTML.
+- Próximos passos: opção para mascarar a `respostaFinal` e as trajetórias também no `relatorio.json`, `--permitir-removidos` seletivo (por caso ou tag), *pass@k* / *pass^k* com repetições para agentes não determinísticos, tabela de preços por modelo para trajetórias OTel, exportação de spans OTel a partir das trajetórias e um diff visual de trajetórias no HTML.
 
 > 🇺🇸 Full English version: [README.en.md](README.en.md).
 
