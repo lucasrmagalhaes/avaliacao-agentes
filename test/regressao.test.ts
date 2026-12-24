@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { montarRelatorio } from '../src/relatorio/agregar.js';
 import type { ResultadoCaso } from '../src/relatorio/tipos.js';
-import { comparacaoMarkdown, comparar, criarBaseline, filtrarBaseline, lerBaseline, paraBaseline, salvarBaseline, type Baseline } from '../src/regressao/index.js';
+import { comparacaoMarkdown, comparar, criarBaseline, ErroBaselineSemDetalhes, filtrarBaseline, lerBaseline, paraBaseline, salvarBaseline, type Baseline } from '../src/regressao/index.js';
 
 const base: Baseline = {
   versao: '1',
@@ -181,13 +181,15 @@ describe('filtrarBaseline', () => {
     expect(c.passou).toBe(false);
   });
 
-  it('baseline sem detalhes: filtra só os casos e avisa; sem tags gravadas o caso é mantido', () => {
+  it('baseline sem detalhes + execução parcial: recusa (N1); sem filtro efetivo segue igual', () => {
     const { detalhesCasos: _d, juiz: _j, ...antigo } = b;
-    const f = filtrarBaseline(antigo, { excluidos: ['pii-1'], tags: ['frete'] });
-    expect(f.recalculado).toBe(false);
-    expect(f.aviso).toContain('sem detalhes por caso');
-    expect(f.baseline.casos).toEqual({ 'frete-1': true, 'frete-2': true });
-    expect(f.baseline.metricas).toEqual(b.metricas);
+    expect(() => filtrarBaseline(antigo, { excluidos: ['pii-1'] })).toThrow(ErroBaselineSemDetalhes);
+    expect(() => filtrarBaseline(antigo, { tags: ['frete'] })).toThrow(/regenere o baseline/);
+    // detalhes incompletos (um caso sem detalhe) também não permitem recalcular
+    const { 'pii-1': _p, ...parciais } = b.detalhesCasos ?? {};
+    expect(() => filtrarBaseline({ ...b, detalhesCasos: parciais }, { tags: ['frete'] })).toThrow(ErroBaselineSemDetalhes);
+    // excluídos que nem estão no baseline não mudam nada: comparação segura
+    expect(filtrarBaseline(antigo, { excluidos: ['caso-novo'] })).toEqual({ baseline: antigo, recalculado: false });
     const recalculadoSemJuiz = filtrarBaseline({ ...b, juiz: undefined }, { tags: ['frete'] });
     expect(recalculadoSemJuiz.baseline.juiz).toBeUndefined();
   });

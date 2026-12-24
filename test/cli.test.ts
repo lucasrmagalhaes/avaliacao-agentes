@@ -88,7 +88,7 @@ describe('CLI', () => {
     expect(await main(['comparar', '--baseline', b, '--atual', join(dir, 'atual', 'relatorio.json'), '--permitir-removidos'], io().io)).toBe(SAIDA.OK);
   });
 
-  it('--trajetorias parciais: baseline filtrado, sem falsa remoção; baseline antigo gera aviso', async () => {
+  it('--trajetorias parciais: baseline filtrado, sem falsa remoção; baseline antigo é recusado com exit 2', async () => {
     const linhas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n').slice(0, 3);
     const sub = join(dir, 'sub3.jsonl');
     await writeFile(sub, linhas.join('\n') + '\n');
@@ -101,9 +101,18 @@ describe('CLI', () => {
     const antigo = join(dir, 'antigo.json');
     await writeFile(antigo, JSON.stringify(original));
     const y = io();
-    await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', antigo], y.io);
-    expect(y.err()).toContain('baseline sem detalhes por caso');
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', sub, '--saida', dir, '--baseline', antigo], y.io)).toBe(SAIDA.ERRO);
+    expect(y.err()).toContain('não tem detalhes por caso');
+    expect(y.err()).toContain('regenere o baseline');
     expect(y.out()).not.toContain('Casos ausentes');
+    // --tags com baseline antigo também é recusado (N1)
+    const z = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', antigo, '--tags', 'frete'], z.io)).toBe(SAIDA.ERRO);
+    expect(z.err()).toContain('regenere o baseline');
+    // suíte completa com baseline antigo continua funcionando, sem regressão
+    const w = io();
+    expect(await main(['run', '--suite', SUITE, '--saida', dir, '--baseline', antigo], w.io)).toBe(SAIDA.OK);
+    expect(w.out()).toContain('nenhuma regressão');
   });
 
   it('baseline com JSON inválido: erro com o caminho (item 6)', async () => {

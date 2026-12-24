@@ -232,7 +232,23 @@ export interface BaselineFiltrado {
   baseline: Baseline;
   /** Se as métricas agregadas foram recalculadas para o subconjunto. */
   recalculado: boolean;
-  aviso?: string;
+}
+
+/**
+ * Lançado quando uma execução parcial (`--tags` ou `--trajetorias` com só parte dos
+ * casos) é comparada com um baseline sem `detalhesCasos`: sem os detalhes não dá para
+ * recalcular `porTag`, `porAvaliador`, taxa, nota, custo e p95 do subconjunto, e a
+ * comparação daria reprovações (ou aprovações) falsas.
+ */
+export class ErroBaselineSemDetalhes extends Error {
+  constructor() {
+    super(
+      'o baseline não tem detalhes por caso (formato antigo) e não pode ser comparado com uma execução parcial ' +
+        '(--tags ou --trajetorias com só parte dos casos); regenere o baseline com "avaliar baseline" ' +
+        'ou rode a suíte completa',
+    );
+    this.name = 'ErroBaselineSemDetalhes';
+  }
 }
 
 /**
@@ -240,46 +256,45 @@ export interface BaselineFiltrado {
  * `--trajetorias` parciais), para que casos fora do escopo não sejam acusados como
  * removidos. Casos do baseline que sumiram da suíte continuam no baseline (e
  * reprovam o gate), a menos que suas tags gravadas estejam fora do filtro.
+ *
+ * @throws {ErroBaselineSemDetalhes} se a execução for parcial e o baseline não
+ *   tiver os detalhes por caso necessários para recalcular as métricas.
  */
 export function filtrarBaseline(b: Baseline, escopo: EscopoExecucao): BaselineFiltrado {
   const excluidos = new Set(escopo.excluidos ?? []);
   const tags = escopo.tags?.length ? new Set(escopo.tags) : undefined;
   if (excluidos.size === 0 && !tags) return { baseline: b, recalculado: false };
 
+  const detalhes = b.detalhesCasos;
+  const todos = Object.keys(b.casos);
+  if (!detalhes || !todos.every((id) => id in detalhes)) {
+    // Sem detalhes, um filtro que não exclui nada do baseline ainda é seguro.
+    if (!tags && !todos.some((id) => excluidos.has(id))) return { baseline: b, recalculado: false };
+    throw new ErroBaselineSemDetalhes();
+  }
+
   const manter = (id: string) => {
     if (excluidos.has(id)) return false;
-    const t = b.detalhesCasos?.[id]?.tags;
-    return !(tags && t && !t.some((x) => tags.has(x)));
+    const t = (detalhes[id] as DetalheCasoBaseline).tags;
+    return !(tags && !t.some((x) => tags.has(x)));
   };
-  const ids = Object.keys(b.casos).filter(manter);
-  const casos = Object.fromEntries(ids.map((id) => [id, b.casos[id] as boolean]));
-
-  const detalhes = b.detalhesCasos;
-  if (detalhes && ids.every((id) => id in detalhes)) {
-    const resultados: ResultadoCaso[] = ids.map((id) => {
-      const d = detalhes[id] as DetalheCasoBaseline;
-      return {
-        casoId: id,
-        tags: d.tags,
-        aprovado: casos[id] as boolean,
-        nota: d.nota,
-        avaliacoes: Object.entries(d.avaliacoes).map(([avaliador, a]) => ({ avaliador, nota: a.nota, aprovado: a.aprovado, detalhes: '' })),
-        metricas: { passos: 0, chamadasTool: 0, tokensEntrada: 0, tokensSaida: 0, custoUsd: d.custoUsd, latenciaMs: d.latenciaMs },
-        respostaFinal: '',
-      };
-    });
-    const rel = montarRelatorio(resultados, { suite: b.suite, agente: b.agente, juiz: b.juiz ?? '', geradoEm: b.criadoEm });
-    const novo = criarBaseline(rel, b.criadoEm);
-    if (b.juiz === undefined) delete novo.juiz;
-    return { baseline: novo, recalculado: true };
-  }
-  return {
-    baseline: { ...b, casos },
-    recalculado: false,
-    aviso:
-      'baseline sem detalhes por caso: só a lista de casos foi filtrada; as métricas agregadas são do baseline completo ' +
-      '(regenere o baseline com "avaliar baseline" para comparar o subconjunto com precisão)',
-  };
+  const ids = todos.filter(manter);
+  const resultados: ResultadoCaso[] = ids.map((id) => {
+    const d = detalhes[id] as DetalheCasoBaseline;
+    return {
+      casoId: id,
+      tags: d.tags,
+      aprovado: b.casos[id] as boolean,
+      nota: d.nota,
+      avaliacoes: Object.entries(d.avaliacoes).map(([avaliador, a]) => ({ avaliador, nota: a.nota, aprovado: a.aprovado, detalhes: '' })),
+      metricas: { passos: 0, chamadasTool: 0, tokensEntrada: 0, tokensSaida: 0, custoUsd: d.custoUsd, latenciaMs: d.latenciaMs },
+      respostaFinal: '',
+    };
+  });
+  const rel = montarRelatorio(resultados, { suite: b.suite, agente: b.agente, juiz: b.juiz ?? '', geradoEm: b.criadoEm });
+  const novo = criarBaseline(rel, b.criadoEm);
+  if (b.juiz === undefined) delete novo.juiz;
+  return { baseline: novo, recalculado: true };
 }
 
 /** Compara métricas atuais com o baseline, aplicando tolerâncias. */

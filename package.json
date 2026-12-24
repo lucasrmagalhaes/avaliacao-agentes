@@ -44,6 +44,7 @@
     "avaliar": "node dist/cli.js",
     "demo": "npm run build && node dist/cli.js demo",
     "avaliar:ci": "node dist/cli.js run --suite casos/loja.yaml --agente loja --baseline baselines/loja.json --saida relatorios",
+    "validar:workflows": "vitest run test/workflows.test.ts",
     "verificar": "npm run lint && npm run typecheck && npm run test"
   },
   "dependencies": {

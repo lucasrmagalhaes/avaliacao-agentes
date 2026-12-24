@@ -59,7 +59,8 @@ Opções de execução:
   --salvar-trajetorias     Grava trajetorias.jsonl e inclui trajetórias no JSON
   --baseline <arq>         Compara com o baseline e sai com código 1 se regredir
                            (com --tags/--trajetorias parciais, o baseline é filtrado
-                           para o mesmo escopo antes de comparar)
+                           para o mesmo escopo antes de comparar; um baseline antigo,
+                           sem detalhes por caso, é recusado com código 2)
   --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo
 
 Tolerâncias (regressão):
@@ -256,7 +257,6 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   if (v.baseline) {
     const completo = await lerBaseline(resolve(io.cwd, v.baseline as string));
     const filtrado = filtrarBaseline(completo, { excluidos: ex.excluidos, tags: ex.tags });
-    if (filtrado.aviso) io.err(`aviso: ${filtrado.aviso}\n`);
     const base = filtrado.baseline;
     const fora = Object.keys(completo.casos).length - Object.keys(base.casos).length;
     if (fora > 0) io.out(`baseline restrito ao escopo desta execução (${fora} caso(s) fora do filtro não entram na comparação)\n`);

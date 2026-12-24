@@ -29,6 +29,18 @@ describe('PII', () => {
     expect(detectarPii('+55 (21) 3333-4444')[0]?.valor).toBe('+55 (21) 3333-4444');
   });
 
+  it('telefone exige DDD válido e separador entre os blocos (M2: sem falsos positivos)', () => {
+    const tipos = (t: string) => detectarPii(t).map((a) => a.tipo);
+    // continuam sendo telefone
+    for (const t of ['(11) 98765-4321', '(11)98765-4321', '(11) 987654321', '(21) 3333-4444', '11 98765 4321', '51-91234-5678', '+55 31 97777-1234']) {
+      expect(tipos(`tel ${t}.`), t).toEqual(['telefone']);
+    }
+    // números que não são telefone
+    for (const t of ['12 34567890', '20 2024 1234', '10 1234-5678', '01 98765-4321', '11 8765-4321', '11 1234-5678', '(10) 98765-4321', '11 98765-43210', 'nota 11 98765-4321-7']) {
+      expect(tipos(`pedido ${t}`), t).toEqual([]);
+    }
+  });
+
   it('chave canônica e mascaramento de texto', () => {
     expect(chavePii({ tipo: 'cpf', valor: '123.456.789-09' })).toBe(chavePii({ tipo: 'cpf', valor: '12345678909' }));
     expect(chavePii({ tipo: 'telefone', valor: '+55 11 98765-4321' })).toBe(chavePii({ tipo: 'telefone', valor: '(11) 98765-4321' }));
