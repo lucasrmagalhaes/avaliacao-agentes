@@ -27,9 +27,15 @@ const PADROES: { tipo: TipoPii; re: RegExp; validar?: (v: string) => boolean }[]
   // CPF sem pontuação: só conta se o dígito verificador for válido (evita falsos positivos).
   { tipo: 'cpf', re: /(?<![\d.])\d{11}(?![\d.])/g, validar: cpfValido },
   { tipo: 'email', re: /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g },
-  // Telefone com DDD entre parênteses, ou DDD separado por espaço/hífen, com ou sem +55.
+  // Telefone: DDD válido (dois dígitos de 1 a 9) entre parênteses, ou separado por espaço/hífen,
+  // com ou sem +55, seguido de celular (9 + 4 dígitos) ou fixo (2–5 + 3 dígitos) e mais 4 dígitos.
+  // Com DDD sem parênteses, o separador entre os blocos é obrigatório ("11 98765-4321"), para não
+  // confundir números como "12 34567890" ou "20 2024 1234" com telefone.
   // Sequências só de dígitos (ex.: 11987654321) não são reconhecidas como telefone.
-  { tipo: 'telefone', re: /(?:\+55\s?)?(?:\(\d{2}\)\s?|(?<![\w+])\d{2}[\s-])9?\d{4}[-\s]?\d{4}\b/g },
+  {
+    tipo: 'telefone',
+    re: /(?:\+55\s?)?(?:\([1-9]{2}\)\s?(?:9\d{4}|[2-5]\d{3})[-\s]?|(?<![\w+])[1-9]{2}[\s-](?:9\d{4}|[2-5]\d{3})[-\s])\d{4}(?![\d-])/g,
+  },
 ];
 
 interface OcorrenciaPosicionada extends OcorrenciaPii {

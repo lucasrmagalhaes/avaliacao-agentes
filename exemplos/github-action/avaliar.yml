@@ -1,0 +1,102 @@
+# Workflow reutilizável: avalia o seu agente com a CLI "avaliar" (avaliacao-agentes)
+# e bloqueia o PR se as métricas regredirem em relação ao baseline versionado.
+#
+# Como usar (detalhes no README, seção "GitHub Action para o seu projeto"):
+#   1. Copie este arquivo para .github/workflows/avaliar.yml no SEU repositório.
+#   2. Ajuste as variáveis do bloco "env" abaixo (suíte, agente ou trajetórias, baseline).
+#   3. Gere o baseline uma vez, localmente, e commite o arquivo.
+#
+# Tudo roda offline: juiz mock, nenhum segredo, nenhuma chamada a API de LLM.
+# (A rede só é usada para baixar as actions, o código da ferramenta e os pacotes npm.)
+name: Avaliação do agente
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avaliar-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Versão da ferramenta: troque "main" por um SHA de commit (ou uma tag) para builds reproduzíveis.
+  AVALIAR_REPO: lucasrmagalhaes/avaliacao-agentes
+  AVALIAR_REF: main
+  # Suíte de casos (YAML/JSON) e baseline versionado, relativos à raiz do seu repositório.
+  SUITE: avaliacao/casos.yaml
+  BASELINE: avaliacao/baseline.json
+  # Escolha UM modo:
+  #   - AGENTE: módulo .mjs que exporta { agente, criarTools } (o agente roda no CI);
+  #   - TRAJETORIAS: trajetórias gravadas (JSON, JSONL ou spans OTel GenAI), sem executar o agente.
+  # Se TRAJETORIAS estiver preenchido, AGENTE é ignorado.
+  AGENTE: ./avaliacao/agente.mjs
+  TRAJETORIAS: ''
+  # Opções extras repassadas à CLI (ex.: "--min-aprovacao 0.9 --tol-latencia 0.5").
+  OPCOES_EXTRAS: ''
+  SAIDA: relatorios-avaliacao
+  # Juiz LLM offline e determinístico. Não troque por um juiz real sem avaliar custo e privacidade.
+  AVALIAR_JUIZ: mock
+
+jobs:
+  avaliar:
+    name: Suíte de avaliação + gate de regressão
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout do projeto
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Checkout da ferramenta avaliacao-agentes
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ env.AVALIAR_REPO }}
+          ref: ${{ env.AVALIAR_REF }}
+          path: .avaliacao-agentes
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Instalar e compilar a ferramenta
+        working-directory: .avaliacao-agentes
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+
+      - name: Instalar dependências do projeto (se houver package-lock.json)
+        if: hashFiles('package-lock.json') != ''
+        run: npm ci --no-audit --no-fund
+
+      - name: Rodar a suíte e comparar com o baseline (falha se regredir)
+        run: |
+          set -euo pipefail
+          args=(run --suite "$SUITE" --baseline "$BASELINE" --saida "$SAIDA" --formatos json,md,html --salvar-trajetorias)
+          if [ -n "$TRAJETORIAS" ]; then
+            args+=(--trajetorias "$TRAJETORIAS")
+          else
+            args+=(--agente "$AGENTE")
+          fi
+          # OPCOES_EXTRAS é dividido em palavras de propósito (várias flags numa variável).
+          # shellcheck disable=SC2206
+          extras=($OPCOES_EXTRAS)
+          node .avaliacao-agentes/dist/cli.js "${args[@]}" "${extras[@]}"
+
+      - name: Publicar o relatório no resumo do job
+        if: always()
+        run: |
+          if [ -f "$SAIDA/relatorio.md" ]; then cat "$SAIDA/relatorio.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$SAIDA/comparacao.md" ]; then cat "$SAIDA/comparacao.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Publicar relatórios como artefato
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relatorios-avaliacao
+          path: ${{ env.SAIDA }}/
+          if-no-files-found: ignore
