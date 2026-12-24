@@ -57,4 +57,18 @@ describe('relatório', () => {
     expect(semFalha).toContain('falhou &lt;feio&gt;');
     expect(JSON.parse(relatorioJson(r)).suite).toBe('S');
   });
+
+  it('mascara PII no campo erro dos relatórios .md e .html (achado 1.3)', () => {
+    const erro = 'cliente 123.456.789-09 (maria@exemplo.com.br) não encontrado';
+    const comPii = montarRelatorio([{ ...rc('p', false, 0, [], 1), erro }], { suite: 'S', agente: 'A', juiz: 'J' });
+    const md = relatorioMarkdown(comPii);
+    const h = relatorioHtml(comPii);
+    for (const saida of [md, h]) {
+      expect(saida).not.toContain('123.456.789-09');
+      expect(saida).not.toContain('maria@exemplo.com.br');
+      expect(saida).toContain('[cpf ***09]');
+      expect(saida).toContain('[email m***@exemplo.com.br]');
+    }
+    expect(md).toContain('**erro:** cliente [cpf ***09]');
+  });
 });

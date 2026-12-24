@@ -1,3 +1,4 @@
+import { mascararPii } from '../util/pii.js';
 import type { Relatorio } from './tipos.js';
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -41,7 +42,7 @@ export function relatorioMarkdown(r: Relatorio): string {
     l.push('', '## Falhas', '');
     for (const c of falhas) {
       l.push(`### ❌ ${c.casoId}`, '');
-      if (c.erro) l.push(`- **erro:** ${esc(c.erro)}`);
+      if (c.erro) l.push(`- **erro:** ${esc(mascararPii(c.erro))}`);
       for (const a of c.avaliacoes.filter((x) => !x.aprovado)) l.push(`- **${a.avaliador}** (${a.nota.toFixed(2)}): ${esc(a.detalhes)}`);
       l.push('');
     }
@@ -56,7 +57,7 @@ export function relatorioHtml(r: Relatorio): string {
   const linhas = r.casos
     .map(
       (c) => `<tr class="${c.aprovado ? 'ok' : 'falha'}"><td>${html(c.casoId)}</td><td>${c.aprovado ? '✅' : '❌'}</td><td>${c.nota.toFixed(2)}</td><td>${c.tags.map(html).join(', ')}</td><td>${c.metricas.latenciaMs.toFixed(0)} ms</td><td>${html(
-        [...(c.erro ? [`erro: ${c.erro}`] : []), ...c.avaliacoes.filter((a) => !a.aprovado).map((a) => `${a.avaliador}: ${a.detalhes}`)].join(' · '),
+        [...(c.erro ? [`erro: ${mascararPii(c.erro)}`] : []), ...c.avaliacoes.filter((a) => !a.aprovado).map((a) => `${a.avaliador}: ${a.detalhes}`)].join(' · '),
       )}</td></tr>`,
     )
     .join('\n');

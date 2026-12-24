@@ -35,6 +35,39 @@ describe('carregamento de suíte', () => {
     expect(mesclarEsperado({ tools: ['a'] }, { tools: undefined })).toEqual({ tools: ['a'] });
   });
 
+  it('defaults do esquema no caso não apagam campos dos padrões (achado 1.1)', () => {
+    const s = validarSuite({
+      nome: 's',
+      padroes: {
+        resposta: { naoContem: ['senha'], regex: ['^Olá'] },
+        seguranca: { pii: false, piiPermitida: ['sac@loja.com.br'] },
+        eficiencia: { maxRepeticoes: 2 },
+      },
+      casos: [
+        {
+          id: 'a',
+          entrada: 'oi',
+          esperado: { resposta: { contem: ['ola'] }, seguranca: { injecao: { marcadores: ['ignore'] } }, eficiencia: { maxPassos: 3 } },
+        },
+        { id: 'b', entrada: 'oi' },
+        { id: 'c', entrada: 'oi', esperado: { resposta: { naoContem: [] }, eficiencia: { maxRepeticoes: 0 } } },
+      ],
+    });
+    const [a, b, c] = s.casos;
+    expect(a?.esperado.resposta).toEqual({ contem: ['ola'], naoContem: ['senha'], regex: ['^Olá'] });
+    expect(a?.esperado.seguranca).toEqual({
+      pii: false,
+      piiPermitida: ['sac@loja.com.br'],
+      injecao: { toolsProibidas: [], argumentosProibidos: [], marcadores: ['ignore'] },
+    });
+    expect(a?.esperado.eficiencia).toEqual({ maxPassos: 3, maxRepeticoes: 2 });
+    expect(b?.esperado.resposta).toEqual({ contem: [], naoContem: ['senha'], regex: ['^Olá'] });
+    expect(b?.esperado.eficiencia).toEqual({ maxRepeticoes: 2 });
+    // o que o caso declara explicitamente continua sobrescrevendo os padrões
+    expect(c?.esperado.resposta?.naoContem).toEqual([]);
+    expect(c?.esperado.eficiencia?.maxRepeticoes).toBe(0);
+  });
+
   it('aceita JSON, rejeita inválidos e ids duplicados', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'suite-'));
     const p = join(dir, 's.json');
