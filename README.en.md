@@ -276,7 +276,7 @@ Main options:
 | `--min-aprovacao 0.9` | fails if the pass rate drops below 90% |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | regression tolerances (`--tol-taxa`/`--tol-nota` between 0 and 1; `--tol-casos` an integer) |
 | `--permitir-removidos` | does not fail when cases, graders or tags from the baseline are missing from the current run |
-| `--permitir-vazio` | accepts a run with 0 cases (e.g. `--tags` matching no case); without it, the CLI exits with code `2` |
+| `--permitir-vazio` | accepts a run with 0 cases (e.g. `--tags` matching no case, or a replay with no trace for any case); without it, the CLI exits with code `2`. Only valid for `run` (rejected by `baseline`, since an empty baseline is useless); with `--min-aprovacao`, 0 cases still exits with `1` (0% pass rate) |
 
 Out-of-range values (e.g. `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) are rejected with code `2`.
 
@@ -478,7 +478,7 @@ export default { agente: new AgenteComTools({ nome: 'my-agent', modelo }), criar
 | `BASELINE` | `avaliacao/baseline.json` | versioned baseline used by the gate |
 | `AGENTE` | `./avaliacao/agente.mjs` | agent module (the agent runs in CI) |
 | `TRAJETORIAS` | empty | if set, evaluates recorded traces (JSON, JSONL or OTel GenAI) instead of running the agent; see the replay warning in [Regression gate in CI](#regression-gate-in-ci) |
-| `OPCOES_EXTRAS` | empty | extra CLI flags, separated by spaces, e.g. `--min-aprovacao 0.9 --tol-latencia 0.5`. Wildcards such as `*` reach the CLI literally (no shell expansion). To record the traces, add `--salvar-trajetorias` (see the privacy note below) |
+| `OPCOES_EXTRAS` | empty | extra CLI flags, separated by spaces or line breaks (a YAML `\|` block works), e.g. `--min-aprovacao 0.9 --tol-latencia 0.5`. Wildcards such as `*` reach the CLI literally (no shell expansion). To record the traces, add `--salvar-trajetorias` (see the privacy note below) |
 | `SAIDA` | `relatorios-avaliacao` | reports directory (becomes the `relatorios-avaliacao` artifact, kept for 7 days: `retention-days: 7`) |
 | `AVALIAR_JUIZ` | `mock` | offline judge; the example uses no secrets |
 
@@ -498,7 +498,7 @@ Add `.avaliacao-agentes/` to your project's `.gitignore`. If your project has a 
 
 What happens on each PR: if the metrics regress beyond the tolerances, a passing case starts failing, or cases, graders or tags from the baseline go missing, the gate step exits with code `1` and the job fails. If no case is executed (e.g. a mistyped `--tags` in `OPCOES_EXTRAS`), the gate exits with code `2`. The run summary and the comparison table show up in the job's *Summary* tab, and the JSON/MD/HTML reports are in the artifact. When the change is an intentional improvement, regenerate the baseline and commit it in the same PR.
 
-> **Artifact privacy.** The job summary and the `.md`/`.html` reports mask PII, but `relatorio.json` keeps each case's `respostaFinal` **raw, unmasked** (any CPF, e-mail or phone number the agent exposed appears in full), and so do the traces when enabled with `--salvar-trajetorias`. In a public repository, any signed-in GitHub user can download the artifact while it exists. That is why the example does not save traces by default, keeps the artifact for only 7 days (`retention-days: 7`) and runs both checkouts with `persist-credentials: false`. Use fictitious data in the suite; if you need real data, remove `json` from `--formatos` in the workflow or do not publish the artifact.
+> **Artifact privacy.** The job summary and the `.md`/`.html` reports mask PII, but `relatorio.json` keeps each case's `respostaFinal` **raw, unmasked** (any CPF, e-mail or phone number the agent exposed appears in full), and so do the traces when enabled with `--salvar-trajetorias`. In a public repository, any signed-in GitHub user can download the artifact while it exists. That is why the example does not save traces by default, keeps the artifact for only 7 days (`retention-days: 7`) and runs both checkouts with `persist-credentials: false` (if your `npm ci` fetches `git+https` dependencies from private repositories using the checkout token, set up a dedicated token for that). Use fictitious data in the suite; if you need real data, remove `json` from `--formatos` in the workflow or do not publish the artifact.
 
 This repository's CI validates that YAML on every push (`npm run validar:workflows`, offline): syntax, duplicate keys, job structure, SHA-pinned actions, absence of secrets, and whether every flag it uses exists in the CLI.
 

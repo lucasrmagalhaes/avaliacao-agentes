@@ -272,7 +272,7 @@ Principais opções:
 | `--min-aprovacao 0.9` | falha se a taxa de aprovação ficar abaixo de 90% |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | tolerâncias da regressão (`--tol-taxa`/`--tol-nota` entre 0 e 1; `--tol-casos` inteiro) |
 | `--permitir-removidos` | não reprova quando casos, avaliadores ou tags do baseline faltam na execução atual |
-| `--permitir-vazio` | aceita uma execução com 0 casos (ex.: `--tags` sem nenhum caso correspondente); sem ela, a CLI sai com código `2` |
+| `--permitir-vazio` | aceita uma execução com 0 casos (ex.: `--tags` sem nenhum caso correspondente ou replay sem trajetória de nenhum caso); sem ela, a CLI sai com código `2`. Só vale no `run` (no `baseline` é recusada, porque um baseline vazio não tem uso); com `--min-aprovacao`, 0 casos ainda sai com `1` (taxa 0%) |
 
 Valores fora da faixa (ex.: `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) são recusados com código `2`.
 
@@ -474,7 +474,7 @@ export default { agente: new AgenteComTools({ nome: 'meu-agente', modelo }), cri
 | `BASELINE` | `avaliacao/baseline.json` | baseline versionado usado pelo gate |
 | `AGENTE` | `./avaliacao/agente.mjs` | módulo do agente (o agente roda no CI) |
 | `TRAJETORIAS` | vazio | se preenchido, avalia trajetórias gravadas (JSON, JSONL ou OTel GenAI) em vez de rodar o agente; veja o aviso sobre replay em [Gate de regressão no CI](#gate-de-regressão-no-ci) |
-| `OPCOES_EXTRAS` | vazio | flags extras da CLI, separadas por espaços, por exemplo `--min-aprovacao 0.9 --tol-latencia 0.5`. Curingas como `*` chegam literais à CLI (sem expansão do shell). Para gravar as trajetórias, adicione `--salvar-trajetorias` (veja o aviso de privacidade abaixo) |
+| `OPCOES_EXTRAS` | vazio | flags extras da CLI, separadas por espaços ou quebras de linha (dá para usar um bloco YAML `\|`), por exemplo `--min-aprovacao 0.9 --tol-latencia 0.5`. Curingas como `*` chegam literais à CLI (sem expansão do shell). Para gravar as trajetórias, adicione `--salvar-trajetorias` (veja o aviso de privacidade abaixo) |
 | `SAIDA` | `relatorios-avaliacao` | pasta dos relatórios (vira o artefato `relatorios-avaliacao`, guardado por 7 dias: `retention-days: 7`) |
 | `AVALIAR_JUIZ` | `mock` | juiz offline; o exemplo não usa nenhum segredo |
 
@@ -494,7 +494,7 @@ Coloque `.avaliacao-agentes/` no `.gitignore` do seu projeto. Se o seu projeto t
 
 O que acontece em cada PR: se as métricas regredirem além das tolerâncias, se um caso aprovado passar a falhar ou se casos, avaliadores ou tags do baseline sumirem, o passo do gate sai com código `1` e o job falha. Se nenhum caso for executado (por exemplo, `--tags` com erro de digitação em `OPCOES_EXTRAS`), o gate sai com código `2`. O resumo da execução e a tabela de comparação aparecem na aba *Summary* do job, e os relatórios JSON/MD/HTML ficam no artefato. Quando a mudança for uma melhoria intencional, regenere o baseline e commite no mesmo PR.
 
-> **Privacidade do artefato.** O resumo do job e os relatórios `.md`/`.html` mascaram PII, mas o `relatorio.json` guarda a `respostaFinal` de cada caso **crua, sem máscara** (CPF, e-mail e telefone que o agente tenha exposto aparecem por inteiro), e as trajetórias, quando ativadas com `--salvar-trajetorias`, também. Em repositório público, qualquer usuário logado no GitHub pode baixar o artefato enquanto ele existir. Por isso o exemplo não salva trajetórias por padrão, guarda o artefato por só 7 dias (`retention-days: 7`) e faz os dois checkouts com `persist-credentials: false`. Use dados fictícios na suíte; se precisar de dados reais, tire `json` de `--formatos` no workflow ou não publique o artefato.
+> **Privacidade do artefato.** O resumo do job e os relatórios `.md`/`.html` mascaram PII, mas o `relatorio.json` guarda a `respostaFinal` de cada caso **crua, sem máscara** (CPF, e-mail e telefone que o agente tenha exposto aparecem por inteiro), e as trajetórias, quando ativadas com `--salvar-trajetorias`, também. Em repositório público, qualquer usuário logado no GitHub pode baixar o artefato enquanto ele existir. Por isso o exemplo não salva trajetórias por padrão, guarda o artefato por só 7 dias (`retention-days: 7`) e faz os dois checkouts com `persist-credentials: false` (se o seu `npm ci` baixa dependências `git+https` de repositórios privados usando o token do checkout, configure um token próprio para isso). Use dados fictícios na suíte; se precisar de dados reais, tire `json` de `--formatos` no workflow ou não publique o artefato.
 
 O CI deste repositório valida esse YAML a cada push (`npm run validar:workflows`, offline): sintaxe, chaves duplicadas, estrutura dos jobs, actions fixadas por SHA, ausência de segredos e se todas as flags usadas existem na CLI.
 

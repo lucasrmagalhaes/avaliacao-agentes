@@ -38,7 +38,7 @@ env:
   AGENTE: ./avaliacao/agente.mjs
   TRAJETORIAS: ''
   # Opções extras repassadas à CLI (ex.: "--min-aprovacao 0.9 --tol-latencia 0.5"), separadas
-  # por espaços; curingas como "*" chegam literais à CLI (sem expansão do shell).
+  # por espaços ou quebras de linha; curingas como "*" chegam literais à CLI (sem expansão do shell).
   # Para gravar também as trajetórias (trajetorias.jsonl e trajetórias no relatorio.json), use
   # "--salvar-trajetorias". Atenção: o relatorio.json e as trajetórias guardam os dados CRUS,
   # sem máscara de PII (só .md/.html/comparacao.md mascaram), e vão para o artefato.
@@ -90,9 +90,11 @@ jobs:
           else
             args+=(--agente "$AGENTE")
           fi
-          # OPCOES_EXTRAS é dividido em palavras por espaços (várias flags numa variável),
-          # sem expansão de curingas: "--tags *" chega como "*" à CLI. Sem eval.
-          read -ra extras <<< "$OPCOES_EXTRAS"
+          # OPCOES_EXTRAS é dividido em palavras por espaços, tabs e quebras de linha (várias
+          # flags numa variável, inclusive em bloco YAML "|"), sem expansão de curingas:
+          # "--tags *" chega como "*" à CLI. Sem eval. -d '' lê até o fim (não só a 1ª linha);
+          # o read retorna 1 ao chegar no fim sem NUL, daí o "|| true".
+          read -ra extras -d '' <<< "$OPCOES_EXTRAS" || true
           node .avaliacao-agentes/dist/cli.js "${args[@]}" "${extras[@]}"
 
       - name: Publicar o relatório no resumo do job

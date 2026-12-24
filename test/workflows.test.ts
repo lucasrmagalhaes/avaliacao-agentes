@@ -202,6 +202,11 @@ describe.skipIf(process.platform === 'win32')('exemplo de GitHub Action: script 
     expect(vazio.at(-1)).toBe('./avaliacao/agente.mjs');
     expect(vazio).not.toContain('--salvar-trajetorias');
   });
+
+  it('OPCOES_EXTRAS multilinha (bloco YAML "|") repassa todas as linhas, sem glob (M2)', async () => {
+    const args = await rodarGate('--min-aprovacao 0.9\n--tags *\n\t--tol-latencia 0.5\n');
+    expect(args.slice(-6)).toEqual(['--min-aprovacao', '0.9', '--tags', '*', '--tol-latencia', '0.5']);
+  });
 });
 
 describe('READMEs: geração local do baseline com juiz mock (P7)', () => {
