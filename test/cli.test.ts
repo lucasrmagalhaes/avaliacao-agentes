@@ -264,6 +264,34 @@ describe('CLI', () => {
     expect(y.out()).toContain('aprovados: 4/4');
   });
 
+  it('replay parcial não encolhe o --min-aprovacao em silêncio', async () => {
+    const todas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n');
+    const parcial = join(dir, 'uma.jsonl');
+    await writeFile(parcial, todas[0] + '\n');
+    // sem flag: os 14 casos sem trajetória contam como não aprovados (1/15 fica abaixo de 90%)
+    const x = io();
+    expect(await main(['run', '--suite', SUITE, '--trajetorias', parcial, '--saida', join(dir, 'a'), '--min-aprovacao', '0.9'], x.io)).toBe(SAIDA.REGRESSAO);
+    expect(x.err()).toContain('abaixo do mínimo');
+    expect(x.err()).toContain('14 caso(s) sem trajetória gravada contam como não aprovados');
+    expect(x.err()).toContain('--permitir-parcial');
+    // com --tags, só os casos selecionados sem trajetória entram na conta
+    const t = io();
+    expect(
+      await main(['run', '--suite', SUITE, '--trajetorias', parcial, '--saida', join(dir, 't'), '--min-aprovacao', '0.9', '--tags', 'pedido'], t.io),
+    ).toBe(SAIDA.REGRESSAO);
+    expect(t.err()).toContain('6 caso(s) sem trajetória gravada contam como não aprovados');
+    // com a flag explícita, o replay parcial é aceito e a taxa é a dos casos executados
+    const y = io();
+    expect(
+      await main(['run', '--suite', SUITE, '--trajetorias', parcial, '--saida', join(dir, 'b'), '--min-aprovacao', '0.9', '--permitir-parcial'], y.io),
+    ).toBe(SAIDA.OK);
+    // replay completo continua passando sem flag
+    const z = io();
+    expect(
+      await main(['run', '--suite', SUITE, '--trajetorias', resolve('exemplos/trajetorias-loja.jsonl'), '--saida', join(dir, 'c'), '--min-aprovacao', '0.9'], z.io),
+    ).toBe(SAIDA.OK);
+  });
+
   it('replay sem trajetória de um caso não encolhe o gate em silêncio (achado 1.2)', async () => {
     const todas = (await readFile(resolve('exemplos/trajetorias-loja.jsonl'), 'utf8')).trim().split('\n');
     const parcial = join(dir, 'parcial.jsonl');

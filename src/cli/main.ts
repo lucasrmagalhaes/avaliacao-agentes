@@ -63,9 +63,12 @@ Opções de execução:
                            antes de comparar; um baseline antigo, sem detalhes por
                            caso, é recusado com código 2). Em replay, caso selecionado
                            sem trajetória gravada conta como removido e reprova o gate
-  --permitir-parcial       Com --baseline e --trajetorias, aceita replay parcial: casos
-                           sem trajetória gravada saem do baseline em vez de reprovar
-  --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo
+  --permitir-parcial       Com --trajetorias, aceita replay parcial: casos sem trajetória
+                           gravada saem do baseline em vez de reprovar e não entram na
+                           conta do --min-aprovacao
+  --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo. Em
+                           replay, caso selecionado sem trajetória gravada conta como
+                           não aprovado
   --permitir-vazio         Aceita execução com 0 casos (ex.: --tags sem nenhum caso
                            correspondente, ou replay sem trajetória de nenhum caso);
                            sem ela, 0 casos sai com código 2. Só em "run": com
@@ -285,9 +288,19 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   io.out(`relatórios: ${arquivos.join(', ')}\n`);
 
   let codigo: number = SAIDA.OK;
-  if (min !== undefined && r.resumo.taxaAprovacao < min) {
-    io.err(`✗ taxa de aprovação ${(r.resumo.taxaAprovacao * 100).toFixed(1)}% abaixo do mínimo ${(min * 100).toFixed(1)}%\n`);
-    codigo = SAIDA.REGRESSAO;
+  if (min !== undefined) {
+    // Replay parcial não encolhe o mínimo em silêncio: sem --permitir-parcial, caso selecionado sem
+    // trajetória gravada entra na conta como não aprovado.
+    const faltando = v['permitir-parcial'] ? [] : ex.semTrajetoria;
+    const total = r.resumo.total + faltando.length;
+    const taxa = faltando.length ? r.resumo.aprovados / total : r.resumo.taxaAprovacao;
+    if (taxa < min) {
+      const motivo = faltando.length
+        ? ` (${faltando.length} caso(s) sem trajetória gravada contam como não aprovados: ${faltando.join(', ')}; use --permitir-parcial para aceitar replay parcial)`
+        : '';
+      io.err(`✗ taxa de aprovação ${(taxa * 100).toFixed(1)}% abaixo do mínimo ${(min * 100).toFixed(1)}%${motivo}\n`);
+      codigo = SAIDA.REGRESSAO;
+    }
   }
   if (v.baseline) {
     const completo = await lerBaseline(resolve(io.cwd, v.baseline as string));
