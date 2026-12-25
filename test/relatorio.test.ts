@@ -71,4 +71,22 @@ describe('relatório', () => {
     }
     expect(md).toContain('**erro:** cliente [cpf ***09]');
   });
+
+  it('mascara PII nos detalhes dos avaliadores nos relatórios .md e .html', () => {
+    const detalhes = 'contém indevidamente "529.982.247-25"; marcador de injeção na resposta: "maria@exemplo.com.br"; argumento "(11) 98765-4321"';
+    const caso: ResultadoCaso = { ...rc('d', false, 0, [], 1), avaliacoes: [{ avaliador: 'resposta_final', nota: 0, aprovado: false, detalhes }] };
+    delete caso.erro;
+    const comPii = montarRelatorio([caso], { suite: 'S', agente: 'A', juiz: 'J' });
+    const md = relatorioMarkdown(comPii);
+    const h = relatorioHtml(comPii);
+    for (const saida of [md, h]) {
+      expect(saida).not.toContain('529.982.247-25');
+      expect(saida).not.toContain('maria@exemplo.com.br');
+      expect(saida).not.toContain('98765-4321');
+      expect(saida).toContain('[cpf ***25]');
+      expect(saida).toContain('[email m***@exemplo.com.br]');
+      expect(saida).toContain('[telefone ***21]');
+    }
+    expect(md).toContain('**resposta_final** (0.00): contém indevidamente "[cpf ***25]"');
+  });
 });
