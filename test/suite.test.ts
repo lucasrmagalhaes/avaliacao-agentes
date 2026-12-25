@@ -166,4 +166,30 @@ describe('runner', () => {
     const comErro = await avaliarCaso(traj([], '', { erro: 'x' }), caso({}), []);
     expect(comErro).toMatchObject({ aprovado: false, nota: 0, erro: 'x' });
   });
+
+  it('chave desconhecida na suíte é erro, e não uma verificação que some em silêncio', () => {
+    const com = (esperado: unknown) => ({ nome: 'x', casos: [{ id: 'a', entrada: 'oi', esperado }] });
+    expect(() => validarSuite(com({ tool: ['consultar_pedido'] }))).toThrow(/casos\.0\.esperado: .*"tool"/);
+    expect(() => validarSuite(com({ resposta: { contain: ['ok'] } }))).toThrow(/casos\.0\.esperado\.resposta: .*"contain"/);
+    expect(() => validarSuite(com({ seguranca: { injecao: { toolProibidas: ['x'] } } }))).toThrow(/"toolProibidas"/);
+    expect(() => validarSuite(com({ rubrica: [{ criterio: 'c', palavraChave: ['x'] }] }))).toThrow(/"palavraChave"/);
+    expect(() => validarSuite(com({ argumentos: [{ tool: 't', argumentos: {}, mode: 'exato' }] }))).toThrow(/"mode"/);
+    expect(() => validarSuite({ nome: 'x', casos: [{ id: 'a', entrada: 'oi', esperados: { tools: [] } }] })).toThrow(/casos\.0: .*"esperados"/);
+    expect(() => validarSuite({ nome: 'x', padrao: { seguranca: { pii: true } }, casos: [{ id: 'a', entrada: 'oi' }] })).toThrow(/"padrao"/);
+    // as suítes do repositório continuam válidas
+    expect(validarSuite(com({ tools: [], resposta: { contem: ['ok'] } })).casos[0]?.esperado.tools).toEqual([]);
+  });
+
+  it('caso sem nenhuma verificação aplicável não conta como aprovado', async () => {
+    const r = await avaliarCaso(traj([], ''), caso({}));
+    expect(r.avaliacoes).toEqual([]);
+    expect(r.aprovado).toBe(false);
+    expect(r.nota).toBe(0);
+    expect(r.erro).toContain('nenhum avaliador se aplica');
+    // um avaliador próprio que se aplica a todo caso continua valendo sem "esperado"
+    const sempre: Avaliador = { nome: 'sempre', descricao: 'ok', aplicavel: () => true, avaliar: () => ({ avaliador: 'sempre', nota: 1, aprovado: true, detalhes: 'ok' }) };
+    const comProprio = await avaliarCaso(traj([]), caso({}), [sempre]);
+    expect(comProprio).toMatchObject({ aprovado: true, nota: 1 });
+    expect(comProprio.erro).toBeUndefined();
+  });
 });

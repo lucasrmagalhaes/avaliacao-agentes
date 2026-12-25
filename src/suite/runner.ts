@@ -84,7 +84,9 @@ export async function avaliarCaso(
       avaliacoes.push({ avaliador: a.nome, nota: 0, aprovado: false, detalhes: `erro no avaliador: ${(e as Error).message}` });
     }
   }
-  const aprovado = !t.erro && avaliacoes.every((a) => a.aprovado);
+  // Sem nenhuma avaliação, aprovar seria aprovar sem ter verificado nada.
+  const erro = t.erro ?? (avaliacoes.length ? undefined : 'nenhum avaliador se aplica a este caso: declare ao menos uma expectativa em "esperado"');
+  const aprovado = !erro && avaliacoes.every((a) => a.aprovado);
   return {
     casoId: caso.id,
     descricao: caso.descricao,
@@ -94,7 +96,7 @@ export async function avaliarCaso(
     avaliacoes,
     metricas: metricasDaTrajetoria(t),
     respostaFinal: t.respostaFinal,
-    ...(t.erro ? { erro: t.erro } : {}),
+    ...(erro ? { erro } : {}),
   };
 }
 

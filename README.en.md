@@ -340,6 +340,8 @@ casos:
 
 The full suite (15 cases: orders, shipping, catalog, tickets, multi-tool, injection, LGPD and out-of-scope) is in [`casos/loja.yaml`](casos/loja.yaml).
 
+Validation is strict: a key the schema does not know (e.g. `tool` instead of `tools`, or `esperados` instead of `esperado`) is rejected with code `2`, instead of being ignored together with the check it declared. And a case to which no grader applies (nothing under `esperado` or `padroes`) counts as failed: passing without checking anything is not passing.
+
 ## Trace format
 
 ```jsonc
