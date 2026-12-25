@@ -182,7 +182,7 @@ function resumoTexto(r: Relatorio): string {
   if (falhas.length) {
     linhas.push('  falhas:');
     for (const c of falhas) {
-      const motivos = c.avaliacoes.filter((a) => !a.aprovado).map((a) => `${a.avaliador}: ${a.detalhes}`);
+      const motivos = c.avaliacoes.filter((a) => !a.aprovado).map((a) => `${a.avaliador}: ${mascararPii(a.detalhes)}`);
       linhas.push(`    ✗ ${c.casoId} — ${(c.erro ? [mascararPii(c.erro), ...motivos] : motivos).join(' | ')}`);
     }
   }
