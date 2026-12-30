@@ -273,10 +273,10 @@ Main options:
 | `--tags` | only runs cases with any of the tags (e.g. `seguranca,pii`) |
 | `--salvar-trajetorias` | writes `trajetorias.jsonl` and includes the traces in the JSON report |
 | `--saida` | output directory (for `baseline`, the baseline file) |
-| `--min-aprovacao 0.9` | fails if the pass rate drops below 90% |
+| `--min-aprovacao 0.9` | fails if the pass rate drops below 90%. In a replay (`--trajetorias`), a selected case with no recorded trace counts as not passed |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | regression tolerances (`--tol-taxa`/`--tol-nota` between 0 and 1; `--tol-casos` an integer) |
 | `--permitir-removidos` | does not fail when cases, graders or tags from the baseline are missing from the current run |
-| `--permitir-parcial` | with `--baseline` and `--trajetorias`, accepts a partial replay: cases without a recorded trace leave the baseline instead of counting as removed |
+| `--permitir-parcial` | with `--trajetorias`, accepts a partial replay: cases without a recorded trace leave the baseline instead of counting as removed, and stay out of the `--min-aprovacao` rate |
 | `--permitir-vazio` | accepts a run with 0 cases (e.g. `--tags` matching no case, or a replay with no trace for any case); without it, the CLI exits with code `2`. Only valid for `run` (rejected by `baseline`, since an empty baseline is useless); with `--min-aprovacao`, 0 cases still exits with `1` (0% pass rate) |
 
 Out-of-range values (e.g. `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) are rejected with code `2`.
@@ -442,7 +442,7 @@ Why missing items fail: a PR that deletes or renames a case that started failing
 
 The comparison also warns when the baseline's suite, judge or agent differ from the current run.
 
-> **Replay (`--trajetorias`) in CI.** With `--baseline`, a selected suite case with no recorded trace **counts as removed** and fails the gate (code `1`). So a PR that deletes the trace line of a case that started failing is blocked. To accept a partial replay on purpose, use `--permitir-parcial`: cases without a trace leave the baseline before the comparison.
+> **Replay (`--trajetorias`) in CI.** With `--baseline`, a selected suite case with no recorded trace **counts as removed** and fails the gate (code `1`). With `--min-aprovacao`, it counts as **not passed** in the rate. So a PR that deletes the trace line of a case that started failing is blocked. To accept a partial replay on purpose, use `--permitir-parcial`: cases without a trace leave the baseline before the comparison.
 
 Recommended flow: you open a PR that changes the prompt or the model → CI compares against the baseline → if it improved on purpose, run `avaliar baseline` and commit the new `baselines/loja.json` in the same PR, so the change is reviewable.
 
