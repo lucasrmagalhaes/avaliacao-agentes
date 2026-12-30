@@ -336,6 +336,8 @@ casos:
 
 A suíte completa (15 casos: pedidos, frete, catálogo, chamados, multi-tool, injeção, LGPD e fora de escopo) está em [`casos/loja.yaml`](casos/loja.yaml).
 
+A validação é estrita: uma chave que o esquema não conhece (por exemplo `tool` no lugar de `tools`, ou `esperados` no lugar de `esperado`) é recusada com código `2`, em vez de ser ignorada e levar junto a verificação que ela declarava. E um caso em que nenhum avaliador se aplica (sem nada em `esperado` nem em `padroes`) conta como reprovado: aprovar sem ter verificado nada não é aprovar.
+
 ## Formato de trajetória
 
 ```jsonc
