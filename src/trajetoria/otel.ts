@@ -21,6 +21,8 @@ interface SpanNormalizado {
   inicioNs: bigint;
   fimNs: bigint;
   atributos: Record<string, unknown>;
+  /** Erro do span (status ERROR ou atributo error.type). */
+  erro?: string;
 }
 
 type Obj = Record<string, unknown>;
@@ -63,6 +65,14 @@ const paraBigInt = (v: unknown): bigint => {
   }
 };
 
+function erroDoSpan(s: Obj, atributos: Obj): string | undefined {
+  const status = ehObj(s.status) ? s.status : {};
+  const tipo = typeof atributos['error.type'] === 'string' ? atributos['error.type'] : '';
+  const falhou = [2, '2', 'ERROR', 'STATUS_CODE_ERROR'].includes(status.code as string | number);
+  if (!falhou && !tipo) return undefined;
+  return (typeof status.message === 'string' && status.message) || tipo || 'span do agente terminou com erro';
+}
+
 function coletarSpans(dado: unknown): SpanNormalizado[] {
   let brutos: unknown[] = [];
   if (ehObj(dado) && Array.isArray(dado.resourceSpans)) {
@@ -73,14 +83,18 @@ function coletarSpans(dado: unknown): SpanNormalizado[] {
   } else if (ehObj(dado) && Array.isArray(dado.spans)) brutos = dado.spans;
   else if (Array.isArray(dado)) brutos = dado;
 
-  return brutos.filter(ehObj).map((s) => ({
-    traceId: String(s.traceId ?? 'sem-trace'),
-    spanId: String(s.spanId ?? ''),
-    nome: String(s.name ?? ''),
-    inicioNs: paraBigInt(s.startTimeUnixNano),
-    fimNs: paraBigInt(s.endTimeUnixNano),
-    atributos: normalizarAtributos(s.attributes),
-  }));
+  return brutos.filter(ehObj).map((s) => {
+    const atributos = normalizarAtributos(s.attributes);
+    return {
+      traceId: String(s.traceId ?? 'sem-trace'),
+      spanId: String(s.spanId ?? ''),
+      nome: String(s.name ?? ''),
+      inicioNs: paraBigInt(s.startTimeUnixNano),
+      fimNs: paraBigInt(s.endTimeUnixNano),
+      atributos,
+      erro: erroDoSpan(s, atributos),
+    };
+  });
 }
 
 function jsonTalvez(v: unknown): unknown {
@@ -138,6 +152,7 @@ export function otelParaTrajetorias(dado: unknown): Trajetoria[] {
     let casoId: string | undefined;
     let ultimaResposta: PassoRespostaModelo | undefined;
     let respostaFinal = '';
+    let erro: string | undefined;
 
     for (const s of spans) {
       const a = s.atributos;
@@ -147,6 +162,7 @@ export function otelParaTrajetorias(dado: unknown): Trajetoria[] {
 
       if (op === 'invoke_agent') {
         if (typeof a['gen_ai.agent.name'] === 'string') agente = a['gen_ai.agent.name'];
+        erro ??= s.erro;
         continue;
       }
       if (op === 'chat' || op === 'text_completion' || op === 'generate_content') {
@@ -204,6 +220,7 @@ export function otelParaTrajetorias(dado: unknown): Trajetoria[] {
       entrada,
       passos,
       respostaFinal,
+      ...(erro ? { erro, motivoErro: 'excecao' as const } : {}),
       metadados: { origem: 'otel-genai' },
     });
   }
