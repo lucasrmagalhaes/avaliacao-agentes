@@ -6,7 +6,7 @@ import { ambienteHttp } from '../agente/agente-http.js';
 import type { AmbienteAgente } from '../agente/tipos.js';
 import { criarJuizDoAmbiente } from '../avaliadores/juiz.js';
 import { ambienteLoja } from '../exemplos/loja/index.js';
-import { relatorioHtml, relatorioJson, relatorioMarkdown } from '../relatorio/formatar.js';
+import { avisosDeEntrada, relatorioHtml, relatorioJson, relatorioMarkdown } from '../relatorio/formatar.js';
 import type { Relatorio } from '../relatorio/tipos.js';
 import {
   comparacaoMarkdown,
@@ -69,6 +69,8 @@ Opções de execução:
   --permitir-parcial       Com --trajetorias, aceita replay parcial: casos sem trajetória
                            gravada saem do baseline em vez de reprovar e não entram na
                            conta do --min-aprovacao
+  --exigir-mesma-entrada   Com --trajetorias, reprova o caso cuja pergunta gravada não é a
+                           da suíte (padrão: só avisa). Recomendado no CI
   --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo. Em
                            replay, caso selecionado sem trajetória gravada conta como
                            não aprovado
@@ -113,6 +115,7 @@ const OPCOES = {
   'permitir-removidos': { type: 'boolean' },
   'permitir-vazio': { type: 'boolean' },
   'permitir-parcial': { type: 'boolean' },
+  'exigir-mesma-entrada': { type: 'boolean' },
   ajuda: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -244,6 +247,8 @@ function motivoVazio(suite: Suite, tags: string[] | undefined): string {
 async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string): Promise<Execucao> {
   const caminhoSuite = (v.suite as string | undefined) ?? suitePadrao;
   if (!caminhoSuite) throw new ErroUso('informe --suite <arquivo.yaml|json>');
+  const exigirMesmaEntrada = Boolean(v['exigir-mesma-entrada']);
+  if (exigirMesmaEntrada && !v.trajetorias) throw new ErroUso('--exigir-mesma-entrada só vale com --trajetorias');
   const suite = await carregarSuite(resolve(io.cwd, caminhoSuite));
   const { juiz, aviso } = criarJuizDoAmbiente(io.env);
   if (aviso) io.err(`aviso: ${aviso}\n`);
@@ -269,7 +274,11 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
     timeoutMs: numero(v['timeout-ms'] as string | undefined, 'timeout-ms', { positivo: true }) ?? 30_000,
     tags,
     incluirTrajetorias: salvar,
+    exigirMesmaEntrada,
   });
+  const avisos = avisosDeEntrada(relatorio);
+  for (const a of avisos) io.err(`aviso: ${a}\n`);
+  if (avisos.length && !exigirMesmaEntrada) io.err('aviso: use --exigir-mesma-entrada para reprovar esses casos (recomendado no CI)\n');
   if (relatorio.casos.length === 0 && !v['permitir-vazio']) throw new ErroUso(motivoVazio(suite, tags));
   return { relatorio, suite, ...(tags?.length ? { tags } : {}), semTrajetoria };
 }

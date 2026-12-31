@@ -5,6 +5,8 @@ import type { AmbienteAgente } from '../agente/tipos.js';
 import { montarRelatorio } from '../relatorio/agregar.js';
 import type { Relatorio, ResultadoCaso } from '../relatorio/tipos.js';
 import type { MotivoErro, Trajetoria } from '../trajetoria/esquema.js';
+import { piiExposta } from '../avaliadores/seguranca.js';
+import { chavePii, mascarar } from '../util/pii.js';
 import { metricasDaTrajetoria, type MetricasTrajetoria } from '../trajetoria/metricas.js';
 import { arredondar, media } from '../util/estatistica.js';
 import type { Caso, Suite } from './esquema.js';
@@ -19,6 +21,8 @@ export interface OpcoesRunner {
   juiz?: Juiz;
   concorrencia?: number;
   timeoutMs?: number;
+  /** Em replay, reprova o caso cuja pergunta gravada não é a da suíte (sem isto, só fica anotado no resultado). */
+  exigirMesmaEntrada?: boolean;
   /** Inclui a trajetória completa de cada caso no relatório JSON. */
   incluirTrajetorias?: boolean;
   /** Filtra casos por tag. */
@@ -113,6 +117,20 @@ export async function avaliarCaso(
   };
 }
 
+/** Quebra de linha (com os espaços em volta) vale um espaço, e as pontas não contam. */
+const semQuebras = (s: string) => s.trim().replace(/\s*[\r\n]\s*/g, ' ');
+
+/** Anota (e, se pedido, reprova) o caso cuja pergunta gravada não é a da suíte. */
+function conferirEntrada(r: ResultadoCaso, t: Trajetoria, caso: Caso, exigir: boolean): ResultadoCaso {
+  if (semQuebras(t.entrada) === semQuebras(caso.entrada)) return r;
+  const permitida = caso.esperado.seguranca?.piiPermitida ?? [];
+  const aceitas = new Set(piiExposta(t, t.entrada, permitida).map(chavePii));
+  const soNaGravada = piiExposta(t, caso.entrada, permitida).filter((o) => !aceitas.has(chavePii(o)));
+  const entradaDiferente = { piiSoNaGravada: [...new Set(soNaGravada.map((o) => `${o.tipo} ${mascarar(o.valor)} em ${o.onde}`))] };
+  if (!exigir) return { ...r, entradaDiferente };
+  return { ...r, aprovado: false, nota: 0, erro: r.erro ?? 'pergunta gravada diferente da pergunta da suíte (--exigir-mesma-entrada)', entradaDiferente };
+}
+
 /** Roda a suíte inteira (agente ou trajetórias gravadas) e monta o relatório. */
 export async function executarSuite(o: OpcoesRunner): Promise<Relatorio> {
   const juiz = o.juiz ?? new JuizMock();
@@ -131,7 +149,9 @@ export async function executarSuite(o: OpcoesRunner): Promise<Relatorio> {
 
   const resultados = await emParalelo(casos, o.concorrencia ?? 4, async (caso) => {
     const t = await obterTrajetoria(caso, o, gravadas);
-    const r: ResultadoCaso = { ...(await avaliarCaso(t, caso, avaliadores, juiz)), ...(o.incluirTrajetorias ? { trajetoria: t } : {}) };
+    const avaliado = await avaliarCaso(t, caso, avaliadores, juiz);
+    const conferido = o.trajetorias ? conferirEntrada(avaliado, t, caso, o.exigirMesmaEntrada ?? false) : avaliado;
+    const r: ResultadoCaso = { ...conferido, ...(o.incluirTrajetorias ? { trajetoria: t } : {}) };
     o.aoConcluirCaso?.(r);
     return r;
   });
