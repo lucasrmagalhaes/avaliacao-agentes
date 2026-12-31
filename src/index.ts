@@ -5,6 +5,7 @@ export { analisarTrajetorias, carregarTrajetorias, paraJsonl } from './trajetori
 export { ehOtel, otelParaTrajetorias } from './trajetoria/otel.js';
 export * from './agente/tipos.js';
 export { AgenteComTools, type ConfigAgenteComTools } from './agente/agente-com-tools.js';
+export { AgenteHttp } from './agente/agente-http.js';
 export * from './avaliadores/index.js';
 export * from './suite/esquema.js';
 export { analisarSuite, carregarSuite, mesclarEsperado, validarSuite } from './suite/carregar.js';

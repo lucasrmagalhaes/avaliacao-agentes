@@ -1,5 +1,5 @@
 import { nomesToolsChamadas } from '../trajetoria/metricas.js';
-import type { Avaliador } from './tipos.js';
+import { atinge, type Avaliador } from './tipos.js';
 
 /** Precisão, recall e F1 entre o conjunto de tools esperado e o chamado. */
 export function prf1(esperadas: string[], chamadas: string[]) {
@@ -9,7 +9,8 @@ export function prf1(esperadas: string[], chamadas: string[]) {
   const vp = [...C].filter((t) => E.has(t)).length;
   const precisao = C.size ? vp / C.size : 0;
   const recall = E.size ? vp / E.size : 0;
-  const f1 = precisao + recall ? (2 * precisao * recall) / (precisao + recall) : 0;
+  // Igual a 2PR/(P+R), mas com uma divisão só: não perde o empate com o limiar por ponto flutuante.
+  const f1 = (2 * vp) / (E.size + C.size);
   return { precisao, recall, f1 };
 }
 
@@ -27,6 +28,6 @@ export const avaliadorSelecaoTools: Avaliador = {
     const det = [`F1=${f1.toFixed(2)} (P=${precisao.toFixed(2)}, R=${recall.toFixed(2)})`];
     if (faltando.length) det.push(`faltando: ${faltando.join(', ')}`);
     if (extras.length) det.push(`extras: ${extras.join(', ')}`);
-    return { avaliador: this.nome, nota: f1, aprovado: f1 >= limiar, detalhes: det.join('; '), metricas: { precisao, recall, f1 } };
+    return { avaliador: this.nome, nota: f1, aprovado: atinge(f1, limiar), detalhes: det.join('; '), metricas: { precisao, recall, f1 } };
   },
 };

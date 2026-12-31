@@ -23,4 +23,7 @@ export interface Avaliador {
   avaliar(trajetoria: Trajetoria, caso: Caso, ctx: ContextoAvaliacao): ResultadoAvaliador | Promise<ResultadoAvaliador>;
 }
 
+/** Se a nota alcança o limiar, com folga só para o erro de ponto flutuante (0,7999999999999999 empata com 0,8). */
+export const atinge = (nota: number, limiar: number) => nota >= limiar - 1e-9;
+
 export const limitar = (v: number) => Math.max(0, Math.min(1, v));

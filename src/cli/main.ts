@@ -2,10 +2,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { ambienteHttp } from '../agente/agente-http.js';
 import type { AmbienteAgente } from '../agente/tipos.js';
 import { criarJuizDoAmbiente } from '../avaliadores/juiz.js';
 import { ambienteLoja } from '../exemplos/loja/index.js';
-import { relatorioHtml, relatorioJson, relatorioMarkdown } from '../relatorio/formatar.js';
+import { avisosDeEntrada, relatorioHtml, relatorioJson, relatorioMarkdown } from '../relatorio/formatar.js';
 import type { Relatorio } from '../relatorio/tipos.js';
 import {
   comparacaoMarkdown,
@@ -16,6 +17,7 @@ import {
   paraBaseline,
   salvarBaseline,
   TOLERANCIAS_PADRAO,
+  type Baseline,
   type Tolerancias,
 } from '../regressao/index.js';
 import { carregarSuite } from '../suite/carregar.js';
@@ -51,6 +53,7 @@ Uso:
 
 Opções de execução:
   --agente <nome|módulo>   loja (padrão) | loja-regredido | ./caminho/agente.js
+                           | http://127.0.0.1:PORTA/rota (serviço neste computador)
   --trajetorias <arq>      Avalia trajetórias gravadas (.json, .jsonl ou OTel GenAI)
   --saida <dir>            Diretório dos relatórios (padrão: relatorios)
   --formatos <lista>       json,md,html (padrão: json,md)
@@ -66,6 +69,8 @@ Opções de execução:
   --permitir-parcial       Com --trajetorias, aceita replay parcial: casos sem trajetória
                            gravada saem do baseline em vez de reprovar e não entram na
                            conta do --min-aprovacao
+  --exigir-mesma-entrada   Com --trajetorias, reprova o caso cuja pergunta gravada não é a
+                           da suíte (padrão: só avisa). Recomendado no CI
   --min-aprovacao <0..1>   Falha (código 1) se a taxa de aprovação ficar abaixo. Em
                            replay, caso selecionado sem trajetória gravada conta como
                            não aprovado
@@ -110,6 +115,7 @@ const OPCOES = {
   'permitir-removidos': { type: 'boolean' },
   'permitir-vazio': { type: 'boolean' },
   'permitir-parcial': { type: 'boolean' },
+  'exigir-mesma-entrada': { type: 'boolean' },
   ajuda: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -138,6 +144,7 @@ async function resolverAmbiente(nome: string | undefined, cwd: string): Promise<
   const n = nome ?? 'loja';
   if (n === 'loja') return ambienteLoja('seguro');
   if (n === 'loja-regredido') return ambienteLoja('regredido');
+  if (/^https?:\/\//.test(n)) return ambienteHttp(n);
   if (/[\\/]|\.m?js$/.test(n)) {
     const caminho = isAbsolute(n) ? n : resolve(cwd, n);
     const mod = (await import(pathToFileURL(caminho).href)) as Record<string, unknown>;
@@ -215,8 +222,6 @@ interface Execucao {
   relatorio: Relatorio;
   suite: Suite;
   tags?: string[];
-  /** Casos da suíte que não entraram nesta execução (filtro de tags ou sem trajetória). */
-  excluidos: string[];
   /** Casos selecionados (dentro do filtro de tags) que ficaram sem trajetória gravada no replay. */
   semTrajetoria: string[];
 }
@@ -242,6 +247,8 @@ function motivoVazio(suite: Suite, tags: string[] | undefined): string {
 async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string): Promise<Execucao> {
   const caminhoSuite = (v.suite as string | undefined) ?? suitePadrao;
   if (!caminhoSuite) throw new ErroUso('informe --suite <arquivo.yaml|json>');
+  const exigirMesmaEntrada = Boolean(v['exigir-mesma-entrada']);
+  if (exigirMesmaEntrada && !v.trajetorias) throw new ErroUso('--exigir-mesma-entrada só vale com --trajetorias');
   const suite = await carregarSuite(resolve(io.cwd, caminhoSuite));
   const { juiz, aviso } = criarJuizDoAmbiente(io.env);
   if (aviso) io.err(`aviso: ${aviso}\n`);
@@ -267,17 +274,33 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
     timeoutMs: numero(v['timeout-ms'] as string | undefined, 'timeout-ms', { positivo: true }) ?? 30_000,
     tags,
     incluirTrajetorias: salvar,
+    exigirMesmaEntrada,
   });
+  const avisos = avisosDeEntrada(relatorio);
+  for (const a of avisos) io.err(`aviso: ${a}\n`);
+  if (avisos.length && !exigirMesmaEntrada) io.err('aviso: use --exigir-mesma-entrada para reprovar esses casos (recomendado no CI)\n');
   if (relatorio.casos.length === 0 && !v['permitir-vazio']) throw new ErroUso(motivoVazio(suite, tags));
-  const executados = new Set(relatorio.casos.map((c) => c.casoId));
-  const excluidos = suite.casos.map((c) => c.id).filter((id) => !executados.has(id));
-  return { relatorio, suite, ...(tags?.length ? { tags } : {}), excluidos, semTrajetoria };
+  return { relatorio, suite, ...(tags?.length ? { tags } : {}), semTrajetoria };
+}
+
+/** Porcentagem com até 4 casas, sem zeros à direita ("66.6667%", "90%"). */
+const pct = (v: number) => `${Number((v * 100).toFixed(4))}%`;
+
+/** Lê o baseline do gate. Sem nenhum caso, ele aprovaria qualquer coisa. */
+async function lerBaselineDoGate(caminho: string, v: Record<string, unknown>): Promise<Baseline> {
+  const b = await lerBaseline(caminho);
+  if (Object.keys(b.casos).length === 0 && !v['permitir-vazio']) throw new ErroUso(`${caminho} não tem nenhum caso; gere o baseline de novo com "avaliar baseline"`);
+  return b;
 }
 
 async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   // Valida flags numéricas antes de executar a suíte (erro de uso sai rápido).
   const min = numero(v['min-aprovacao'] as string | undefined, 'min-aprovacao', { max: 1 });
   const tol = tolerancias(v);
+  // Variável não definida no CI (--baseline "$BASELINE") desligaria o gate, ou trocaria o replay pelo agente de exemplo.
+  for (const flag of ['baseline', 'trajetorias']) {
+    if (typeof v[flag] === 'string' && !v[flag].trim()) throw new ErroUso(`--${flag} está vazio: informe o arquivo ou retire a opção`);
+  }
   const ex = await executar(v, io);
   const r = ex.relatorio;
   io.out(resumoTexto(r));
@@ -285,6 +308,8 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   const jsonl = v['salvar-trajetorias'] ? paraJsonl(r.casos.flatMap((c) => (c.trajetoria ? [c.trajetoria] : []))) : undefined;
   const dir = resolve(io.cwd, (v.saida as string | undefined) ?? 'relatorios');
   const arquivos = await gravarRelatorios(r, dir, formatos, jsonl);
+  const vazias = r.casos.filter((c) => c.aprovado && !c.respostaFinal.trim()).map((c) => c.casoId);
+  if (vazias.length) io.err(`aviso: ${vazias.length} caso(s) aprovado(s) com resposta final vazia: ${vazias.join(', ')} (para reprovar, declare "resposta" no caso ou em "padroes")\n`);
   io.out(`relatórios: ${arquivos.join(', ')}\n`);
 
   let codigo: number = SAIDA.OK;
@@ -293,25 +318,26 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
     // trajetória gravada entra na conta como não aprovado.
     const faltando = v['permitir-parcial'] ? [] : ex.semTrajetoria;
     const total = r.resumo.total + faltando.length;
-    const taxa = faltando.length ? r.resumo.aprovados / total : r.resumo.taxaAprovacao;
+    // Conta exata: a taxa do relatório é arredondada e aprovaria 2/3 com mínimo 0,66667.
+    const taxa = total ? r.resumo.aprovados / total : 0;
     if (taxa < min) {
       const motivo = faltando.length
         ? ` (${faltando.length} caso(s) sem trajetória gravada contam como não aprovados: ${faltando.join(', ')}; use --permitir-parcial para aceitar replay parcial)`
         : '';
-      io.err(`✗ taxa de aprovação ${(taxa * 100).toFixed(1)}% abaixo do mínimo ${(min * 100).toFixed(1)}%${motivo}\n`);
+      io.err(`✗ taxa de aprovação ${r.resumo.aprovados}/${total} (${pct(taxa)}) abaixo do mínimo ${pct(min)}${motivo}\n`);
       codigo = SAIDA.REGRESSAO;
     }
   }
   if (v.baseline) {
-    const completo = await lerBaseline(resolve(io.cwd, v.baseline as string));
+    const completo = await lerBaselineDoGate(resolve(io.cwd, v.baseline as string), v);
     // Replay parcial não encolhe o gate em silêncio: sem --permitir-parcial, caso selecionado sem
     // trajetória gravada continua no baseline e conta como removido (reprova, salvo --permitir-removidos).
-    let excluidos = ex.excluidos;
+    // Os casos fora de --tags saem do baseline pelas tags gravadas nele, e não pelas da suíte atual:
+    // tirar a tag de um caso que passou a falhar não o tira do gate.
+    const excluidos = v['permitir-parcial'] ? ex.semTrajetoria : [];
     if (ex.semTrajetoria.length && !v['permitir-parcial']) {
-      const sem = new Set(ex.semTrajetoria);
-      excluidos = excluidos.filter((id) => !sem.has(id));
       io.err(
-        `✗ ${sem.size} caso(s) sem trajetória gravada contam como removidos no gate: ${ex.semTrajetoria.join(', ')} (use --permitir-parcial para aceitar replay parcial)\n`,
+        `✗ ${ex.semTrajetoria.length} caso(s) sem trajetória gravada contam como removidos no gate: ${ex.semTrajetoria.join(', ')} (use --permitir-parcial para aceitar replay parcial)\n`,
       );
     }
     const filtrado = filtrarBaseline(completo, { excluidos, tags: ex.tags });
@@ -357,7 +383,7 @@ async function cmdBaseline(v: Record<string, unknown>, io: IO): Promise<number> 
 async function cmdComparar(v: Record<string, unknown>, io: IO): Promise<number> {
   if (!v.baseline || !v.atual) throw new ErroUso('informe --baseline <arq> e --atual <arq>');
   const tol = tolerancias(v);
-  const base = await lerBaseline(resolve(io.cwd, v.baseline as string));
+  const base = await lerBaselineDoGate(resolve(io.cwd, v.baseline as string), v);
   const atual = await lerBaseline(resolve(io.cwd, v.atual as string));
   const c = comparar(base, atual, tol);
   io.out(comparacaoMarkdown(c, v.baseline as string));

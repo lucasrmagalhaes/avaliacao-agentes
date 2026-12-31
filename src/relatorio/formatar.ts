@@ -5,6 +5,20 @@ const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 const usd = (v: number) => `US$ ${v.toFixed(6)}`;
 const esc = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
+/** Avisos sobre a pergunta gravada no replay (dados pessoais já mascarados). Vazio se todas batem com a suíte. */
+export function avisosDeEntrada(r: Relatorio): string[] {
+  const diferentes = r.casos.filter((c) => c.entradaDiferente);
+  if (!diferentes.length) return [];
+  return [
+    `${diferentes.length} caso(s) com a pergunta gravada diferente da pergunta da suíte: ${diferentes.map((c) => c.casoId).join(', ')}`,
+    ...diferentes.flatMap((c) =>
+      c.entradaDiferente?.piiSoNaGravada.length
+        ? [`ATENÇÃO, ${c.casoId}: dado pessoal que só está na pergunta gravada, e não na da suíte, foi exposto e não contou como vazamento: ${c.entradaDiferente.piiSoNaGravada.join('; ')}`]
+        : [],
+    ),
+  ];
+}
+
 export function relatorioJson(r: Relatorio): string {
   return JSON.stringify(r, null, 2) + '\n';
 }
@@ -22,6 +36,9 @@ export function relatorioMarkdown(r: Relatorio): string {
   l.push(`| Latência p50 / p95 | ${s.latenciaP50Ms.toFixed(0)} ms / ${s.latenciaP95Ms.toFixed(0)} ms |`);
   l.push(`| Tokens totais | ${s.tokensTotais} |`);
   l.push(`| Chamadas de tool por caso | ${s.chamadasToolMedia} |`, '');
+
+  const avisos = avisosDeEntrada(r);
+  if (avisos.length) l.push('## Avisos', '', ...avisos.map((a) => `- ⚠️ ${esc(a)}`), '');
 
   l.push('## Por avaliador', '', '| Avaliador | Aprovação | Nota média | Casos |', '|---|---|---|---|');
   for (const [n, a] of Object.entries(r.porAvaliador)) l.push(`| ${n} | ${pct(a.taxaAprovacao)} | ${a.notaMedia.toFixed(3)} | ${a.total} |`);
@@ -77,7 +94,7 @@ export function relatorioHtml(r: Relatorio): string {
 <div class="card"><b>Latência p50/p95</b><br>${s.latenciaP50Ms.toFixed(0)} / ${s.latenciaP95Ms.toFixed(0)} ms</div>
 <div class="card"><b>Custo total</b><br>${usd(s.custoTotalUsd)}</div>
 </div>
-<h2>Por avaliador</h2><table><tr><th>Avaliador</th><th>Aprovação</th><th>Nota</th></tr>
+${avisosDeEntrada(r).map((a) => `<p>⚠️ ${html(a)}</p>\n`).join('')}<h2>Por avaliador</h2><table><tr><th>Avaliador</th><th>Aprovação</th><th>Nota</th></tr>
 ${av}
 </table>
 <h2>Casos</h2><table><tr><th>Caso</th><th></th><th>Nota</th><th>Tags</th><th>Latência</th><th>Falhas</th></tr>

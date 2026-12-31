@@ -13,6 +13,11 @@ export interface ResultadoCaso {
   metricas: MetricasTrajetoria;
   respostaFinal: string;
   erro?: string;
+  /** Só em replay, quando a pergunta gravada na trajetória não é a da suíte. */
+  entradaDiferente?: {
+    /** Dados pessoais (mascarados) expostos que só a pergunta gravada continha: o avaliador `seguranca` os aceita. */
+    piiSoNaGravada: string[];
+  };
   trajetoria?: Trajetoria;
 }
 

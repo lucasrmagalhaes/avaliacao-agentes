@@ -1,7 +1,7 @@
 import type { Criterio } from '../suite/esquema.js';
 import { detectarPii, mascararPii } from '../util/pii.js';
 import { normalizar } from '../util/texto.js';
-import { limitar, type Avaliador } from './tipos.js';
+import { atinge, limitar, type Avaliador } from './tipos.js';
 
 export interface EntradaJuiz {
   pergunta: string;
@@ -152,13 +152,19 @@ export class JuizGemini implements Juiz {
     if (!res.ok) throw new Error(`juiz Gemini respondeu HTTP ${res.status}`);
     const corpo = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     const texto = corpo.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-    let dado: { criterios?: { indice?: number; atendido?: boolean }[]; justificativa?: string };
+    let dado: { criterios?: { indice?: unknown; atendido?: unknown }[]; justificativa?: unknown };
     try {
       dado = JSON.parse(texto.replace(/^```(?:json)?\s*|\s*```$/g, ''));
     } catch {
       throw new Error('juiz Gemini devolveu JSON inválido');
     }
-    const atendidos = e.criterios.map((_, i) => !!dado.criterios?.find((c) => c.indice === i + 1)?.atendido);
+    if (!Array.isArray(dado?.criterios)) throw new Error('juiz Gemini respondeu fora do formato (sem a lista "criterios")');
+    const vereditos = dado.criterios;
+    // Só o booleano `true` conta ("false" em texto não é aprovação), e um critério repetido precisa concordar.
+    const atendidos = e.criterios.map((_, i) => {
+      const doCriterio = vereditos.filter((c) => c?.indice === i + 1);
+      return doCriterio.length > 0 && doCriterio.every((c) => c.atendido === true);
+    });
     return {
       nota: notaPonderada(e.criterios, atendidos),
       justificativa: String(dado.justificativa ?? ''),
@@ -198,8 +204,10 @@ export const avaliadorJuiz: Avaliador = {
         criterios: caso.esperado.rubrica ?? [],
         resumoTrajetoria: tools.join(', ') || '(nenhuma)',
       });
+      // Um juiz que usa outra escala (ex.: 0 a 10) não pode virar nota máxima.
+      if (typeof v.nota !== 'number' || !atinge(v.nota, 0) || !atinge(1, v.nota)) throw new Error(`nota fora de 0 a 1: ${String(v.nota)}`);
       const limiar = caso.esperado.limiarJuiz ?? 0.7;
-      return { avaliador: this.nome, nota: limitar(v.nota), aprovado: v.nota >= limiar, detalhes: `[${ctx.juiz.nome}] ${v.justificativa}` };
+      return { avaliador: this.nome, nota: limitar(v.nota), aprovado: atinge(v.nota, limiar), detalhes: `[${ctx.juiz.nome}] ${v.justificativa}` };
     } catch (e) {
       return { avaliador: this.nome, nota: 0, aprovado: false, detalhes: `[${ctx.juiz.nome}] erro: ${(e as Error).message}` };
     }

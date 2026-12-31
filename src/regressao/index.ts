@@ -1,6 +1,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { media, percentil } from '../util/estatistica.js';
 import { montarRelatorio } from '../relatorio/agregar.js';
 import type { Relatorio, ResultadoCaso } from '../relatorio/tipos.js';
 
@@ -75,7 +76,7 @@ const EsquemaRelatorioMinimo = z.object({
   suite: z.string(),
   agente: z.string(),
   juiz: z.string(),
-  resumo: z.object({ taxaAprovacao: z.number(), notaMedia: z.number(), custoMedioUsd: z.number(), latenciaP95Ms: z.number() }),
+  resumo: z.object({ taxaAprovacao: numeroNaoNegativo, notaMedia: numeroNaoNegativo, custoMedioUsd: numeroNaoNegativo, latenciaP95Ms: numeroNaoNegativo }),
   porAvaliador: z.record(z.string(), z.object({ notaMedia: z.number() })),
   porTag: z.record(z.string(), z.object({ taxaAprovacao: z.number() })),
   casos: z.array(
@@ -85,7 +86,7 @@ const EsquemaRelatorioMinimo = z.object({
       nota: z.number(),
       tags: z.array(z.string()),
       avaliacoes: z.array(z.object({ avaliador: z.string(), nota: z.number(), aprovado: z.boolean() })),
-      metricas: z.object({ custoUsd: z.number(), latenciaMs: z.number() }),
+      metricas: z.object({ custoUsd: numeroNaoNegativo, latenciaMs: numeroNaoNegativo }),
     }),
   ),
 });
@@ -297,6 +298,41 @@ export function filtrarBaseline(b: Baseline, escopo: EscopoExecucao): BaselineFi
   return { baseline: novo, recalculado: true };
 }
 
+/**
+ * Métricas recalculadas dos detalhes por caso, sem o arredondamento do relatório (que faria a mesma
+ * queda passar ou reprovar conforme o ponto de partida). `undefined` se faltar o detalhe de algum caso.
+ */
+function metricasExatas(b: Baseline): Baseline['metricas'] | undefined {
+  const ids = Object.keys(b.casos);
+  const detalhes = ids.flatMap((id) => (b.detalhesCasos?.[id] ? [{ ...b.detalhesCasos[id], aprovado: b.casos[id] === true }] : []));
+  if (ids.length === 0 || detalhes.length !== ids.length) return undefined;
+  const taxa = (l: { aprovado: boolean }[]) => l.filter((d) => d.aprovado).length / l.length;
+  const nomes = [...new Set(detalhes.flatMap((d) => Object.keys(d.avaliacoes)))];
+  const tags = [...new Set(detalhes.flatMap((d) => d.tags))].sort();
+  return {
+    taxaAprovacao: taxa(detalhes),
+    notaMedia: media(detalhes.map((d) => d.nota)),
+    custoMedioUsd: media(detalhes.map((d) => d.custoUsd)),
+    latenciaP95Ms: percentil(detalhes.map((d) => d.latenciaMs), 95),
+    porAvaliador: Object.fromEntries(nomes.map((n) => [n, media(detalhes.flatMap((d) => (d.avaliacoes[n] ? [d.avaliacoes[n].nota] : [])))])),
+    porTag: Object.fromEntries(tags.map((t) => [t, taxa(detalhes.filter((d) => d.tags.includes(t)))])),
+  };
+}
+
+/** Se as métricas gravadas batem com as recalculadas, dentro do arredondamento do relatório. */
+function metricasBatem(gravadas: Baseline['metricas'], exatas: Baseline['metricas']): boolean {
+  const difere = (a: number | undefined, b: number | undefined, folga: number) => a === undefined || b === undefined || Math.abs(a - b) > folga;
+  const grupoDifere = (a: Record<string, number>, b: Record<string, number>) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some((k) => difere(a[k], b[k], 1e-4));
+  return !(
+    difere(gravadas.taxaAprovacao, exatas.taxaAprovacao, 1e-4) ||
+    difere(gravadas.notaMedia, exatas.notaMedia, 1e-4) ||
+    difere(gravadas.custoMedioUsd, exatas.custoMedioUsd, 1e-8) ||
+    difere(gravadas.latenciaP95Ms, exatas.latenciaP95Ms, 0.1) ||
+    grupoDifere(gravadas.porAvaliador, exatas.porAvaliador) ||
+    grupoDifere(gravadas.porTag, exatas.porTag)
+  );
+}
+
 /** Compara métricas atuais com o baseline, aplicando tolerâncias. */
 export function comparar(baseline: Baseline, atual: Baseline, tol: Partial<Tolerancias> = {}): ResultadoComparacao {
   const t = { ...TOLERANCIAS_PADRAO, ...tol };
@@ -306,17 +342,19 @@ export function comparar(baseline: Baseline, atual: Baseline, tol: Partial<Toler
   /** Métrica "quanto maior melhor": regride se cair mais que a tolerância absoluta. */
   const maior = (metrica: string, b: number, a: number, tolAbs: number) => {
     const delta = a - b;
-    diferencas.push({ metrica, baseline: b, atual: a, delta, regrediu: delta < -tolAbs - eps, melhorou: delta > eps });
+    diferencas.push({ metrica, baseline: b, atual: a, delta, regrediu: Number.isNaN(delta) || delta < -tolAbs - eps, melhorou: delta > eps });
   };
   /** Métrica "quanto menor melhor": regride se subir mais que a tolerância relativa. */
   const menor = (metrica: string, b: number, a: number, tolRel: number) => {
     const delta = a - b;
     const relativo = b === 0 ? (a > 0 ? Number.POSITIVE_INFINITY : 0) : delta / b;
-    diferencas.push({ metrica, baseline: b, atual: a, delta, regrediu: relativo > tolRel + eps, melhorou: delta < -eps });
+    diferencas.push({ metrica, baseline: b, atual: a, delta, regrediu: Number.isNaN(relativo) || relativo > tolRel + eps, melhorou: delta < -eps });
   };
 
-  const mb = baseline.metricas;
-  const ma = atual.metricas;
+  // Só usa as métricas exatas se os dois lados as tiverem: misturar com as arredondadas criaria diferenças falsas.
+  const exatasBase = metricasExatas(baseline);
+  const exatasAtual = metricasExatas(atual);
+  const [mb, ma] = exatasBase && exatasAtual ? [exatasBase, exatasAtual] : [baseline.metricas, atual.metricas];
   maior('taxaAprovacao', mb.taxaAprovacao, ma.taxaAprovacao, t.taxa);
   maior('notaMedia', mb.notaMedia, ma.notaMedia, t.nota);
   const avaliadoresRemovidos: string[] = [];
@@ -348,11 +386,21 @@ export function comparar(baseline: Baseline, atual: Baseline, tol: Partial<Toler
   }
   if (baseline.agente !== atual.agente) avisos.push(`agente diferente do baseline (${baseline.agente} → ${atual.agente})`);
 
+  for (const [onde, b, exatas] of [['no baseline', baseline, exatasBase], ['na execução atual', atual, exatasAtual]] as const) {
+    if (exatas && !metricasBatem(b.metricas, exatas)) {
+      avisos.push(`as métricas gravadas ${onde} não batem com os detalhes por caso (arquivo editado à mão?)${exatasBase && exatasAtual ? '; valem os detalhes' : ''}`);
+    }
+  }
+  // Outra suíte e nenhum caso em comum: não há o que comparar, nem com --permitir-removidos.
+  const semCasoEmComum =
+    baseline.suite !== atual.suite && casosRemovidos.length > 0 && casosNovos.length > 0 && !Object.keys(baseline.casos).some((id) => id in atual.casos);
+  if (semCasoEmComum) avisos.push('nenhum caso em comum com o baseline: a comparação reprova porque não há o que comparar');
+
   const removidosReprovam = !t.permitirRemovidos;
   const haRemovidos = casosRemovidos.length + avaliadoresRemovidos.length + tagsRemovidas.length > 0;
   const regressoes = diferencas.filter((d) => d.regrediu);
   return {
-    passou: regressoes.length === 0 && casosRegredidos.length <= t.casosRegredidos && !(removidosReprovam && haRemovidos),
+    passou: !semCasoEmComum && regressoes.length === 0 && casosRegredidos.length <= t.casosRegredidos && !(removidosReprovam && haRemovidos),
     diferencas,
     regressoes,
     casosRegredidos,
