@@ -20,11 +20,12 @@ describe('PII', () => {
     expect(achados.map((a) => a.tipo).sort()).toEqual(['cnpj', 'cpf', 'cpf', 'email', 'telefone']);
   });
 
-  it('telefone com DDD sem parênteses e com +55; dígitos crus não contam como telefone', () => {
+  it('telefone com DDD sem parênteses e com +55; dígitos crus só contam com +55', () => {
     const tipos = (t: string) => detectarPii(t).map((a) => a.tipo);
     expect(tipos('ligue 11 98765-4321')).toEqual(['telefone']);
     expect(tipos('ligue +55 11 98765-4321')).toEqual(['telefone']);
-    expect(tipos('ligue +5511987654321')).toEqual([]);
+    expect(tipos('ligue +5511987654321')).toEqual(['telefone']);
+    expect(tipos('ligue 11987654321')).toEqual([]);
     expect(tipos('CEP 01310-100, pedido 12345, data 24-12-2026')).toEqual([]);
     expect(detectarPii('+55 (21) 3333-4444')[0]?.valor).toBe('+55 (21) 3333-4444');
   });
