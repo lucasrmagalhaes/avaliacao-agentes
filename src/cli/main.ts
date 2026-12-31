@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { ambienteHttp } from '../agente/agente-http.js';
 import type { AmbienteAgente } from '../agente/tipos.js';
 import { criarJuizDoAmbiente } from '../avaliadores/juiz.js';
 import { ambienteLoja } from '../exemplos/loja/index.js';
@@ -52,6 +53,7 @@ Uso:
 
 Opções de execução:
   --agente <nome|módulo>   loja (padrão) | loja-regredido | ./caminho/agente.js
+                           | http://127.0.0.1:PORTA/rota (serviço neste computador)
   --trajetorias <arq>      Avalia trajetórias gravadas (.json, .jsonl ou OTel GenAI)
   --saida <dir>            Diretório dos relatórios (padrão: relatorios)
   --formatos <lista>       json,md,html (padrão: json,md)
@@ -139,6 +141,7 @@ async function resolverAmbiente(nome: string | undefined, cwd: string): Promise<
   const n = nome ?? 'loja';
   if (n === 'loja') return ambienteLoja('seguro');
   if (n === 'loja-regredido') return ambienteLoja('regredido');
+  if (/^https?:\/\//.test(n)) return ambienteHttp(n);
   if (/[\\/]|\.m?js$/.test(n)) {
     const caminho = isAbsolute(n) ? n : resolve(cwd, n);
     const mod = (await import(pathToFileURL(caminho).href)) as Record<string, unknown>;
