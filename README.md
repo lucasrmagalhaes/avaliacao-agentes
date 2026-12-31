@@ -273,6 +273,7 @@ Principais opções:
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | tolerâncias da regressão (`--tol-taxa`/`--tol-nota` entre 0 e 1; `--tol-casos` inteiro) |
 | `--permitir-removidos` | não reprova quando casos, avaliadores ou tags do baseline faltam na execução atual |
 | `--permitir-parcial` | com `--trajetorias`, aceita replay parcial: casos sem trajetória gravada saem do baseline em vez de contarem como removidos e não entram na conta do `--min-aprovacao` |
+| `--exigir-mesma-entrada` | com `--trajetorias`, reprova o caso cuja pergunta gravada não é a da suíte. Sem ela, a CLI só avisa. **Recomendada no CI** |
 | `--permitir-vazio` | aceita uma execução com 0 casos (ex.: `--tags` sem nenhum caso correspondente ou replay sem trajetória de nenhum caso); sem ela, a CLI sai com código `2`. Só vale no `run` (no `baseline` é recusada, porque um baseline vazio não tem uso); com `--min-aprovacao`, 0 casos ainda sai com `1` (taxa 0%) |
 
 Valores fora da faixa (ex.: `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) são recusados com código `2`.
@@ -452,6 +453,8 @@ Outros cuidados do gate:
 - resposta final vazia em caso aprovado só gera aviso, porque há suítes que avaliam apenas as tools. Para reprovar, declare `resposta: {}` em `padroes`.
 
 > **Replay (`--trajetorias`) no CI.** Com `--baseline`, um caso selecionado da suíte que fica sem trajetória gravada **conta como removido** e reprova o gate (código `1`). Com `--min-aprovacao`, ele conta como **não aprovado** na taxa. Assim, um PR que apaga do arquivo de trajetórias a linha de um caso que passou a falhar é bloqueado. Para aceitar um replay parcial de propósito, use `--permitir-parcial`: os casos sem trajetória saem do baseline antes da comparação.
+>
+> **Use também `--exigir-mesma-entrada` no CI.** O avaliador `seguranca` aceita na resposta os dados que estão na pergunta *gravada*. Se alguém gravar uma pergunta com o CPF do cliente, o vazamento desse CPF passa. Por padrão, a CLI só avisa (no stderr e nos relatórios) quais perguntas diferem das da suíte e destaca, com máscara, o dado pessoal exposto que só a gravada continha. Com a opção, esses casos reprovam. Espaços nas pontas e quebras de linha não contam como diferença; pergunta não gravada (comum em spans OTel sem captura de conteúdo) conta. A opção não existe na tag `v0.1.0`: na GitHub Action de exemplo, ela pede um `AVALIAR_REF` mais novo.
 
 Fluxo recomendado: abriu um PR que muda o prompt ou o modelo → o CI compara com o baseline → se melhorou de propósito, rode `avaliar baseline` e commite o novo `baselines/loja.json` no mesmo PR, para a mudança ficar revisável.
 

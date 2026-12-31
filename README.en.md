@@ -277,6 +277,7 @@ Main options:
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | regression tolerances (`--tol-taxa`/`--tol-nota` between 0 and 1; `--tol-casos` an integer) |
 | `--permitir-removidos` | does not fail when cases, graders or tags from the baseline are missing from the current run |
 | `--permitir-parcial` | with `--trajetorias`, accepts a partial replay: cases without a recorded trace leave the baseline instead of counting as removed, and stay out of the `--min-aprovacao` rate |
+| `--exigir-mesma-entrada` | with `--trajetorias`, fails a case whose recorded question is not the suite's. Without it, the CLI only warns. **Recommended in CI** |
 | `--permitir-vazio` | accepts a run with 0 cases (e.g. `--tags` matching no case, or a replay with no trace for any case); without it, the CLI exits with code `2`. Only valid for `run` (rejected by `baseline`, since an empty baseline is useless); with `--min-aprovacao`, 0 cases still exits with `1` (0% pass rate) |
 
 Out-of-range values (e.g. `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) are rejected with code `2`.
@@ -456,6 +457,8 @@ Other gate safeguards:
 - an empty final answer in a passing case only prints a warning, because some suites evaluate tools only. To fail it, declare `resposta: {}` in `padroes`.
 
 > **Replay (`--trajetorias`) in CI.** With `--baseline`, a selected suite case with no recorded trace **counts as removed** and fails the gate (code `1`). With `--min-aprovacao`, it counts as **not passed** in the rate. So a PR that deletes the trace line of a case that started failing is blocked. To accept a partial replay on purpose, use `--permitir-parcial`: cases without a trace leave the baseline before the comparison.
+>
+> **Also use `--exigir-mesma-entrada` in CI.** The `seguranca` grader accepts in the answer any data found in the *recorded* question. If someone records a question containing the customer's CPF, leaking that CPF passes. By default the CLI only warns (on stderr and in the reports) which questions differ from the suite's, and highlights, masked, any exposed personal data that only the recorded one contained. With the option, those cases fail. Leading/trailing spaces and line breaks do not count as a difference; a question that was not recorded (common in OTel spans without content capture) does. The option does not exist in tag `v0.1.0`: in the example GitHub Action it needs a newer `AVALIAR_REF`.
 
 Recommended flow: you open a PR that changes the prompt or the model → CI compares against the baseline → if it improved on purpose, run `avaliar baseline` and commit the new `baselines/loja.json` in the same PR, so the change is reviewable.
 
