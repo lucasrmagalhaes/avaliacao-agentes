@@ -263,13 +263,13 @@ Principais opções:
 
 | Opção | Descrição |
 |---|---|
-| `--agente` | `loja` (padrão), `loja-regredido` ou caminho para um módulo `.js` seu |
+| `--agente` | `loja` (padrão), `loja-regredido` caminho para um módulo `.js` seu ou `http://127.0.0.1:PORTA/rota` |
 | `--trajetorias` | avalia trajetórias gravadas em vez de executar um agente |
 | `--concorrencia` / `--timeout-ms` | paralelismo e tempo limite por caso |
 | `--tags` | roda só os casos com alguma das tags (ex.: `seguranca,pii`) |
 | `--salvar-trajetorias` | grava `trajetorias.jsonl` e inclui as trajetórias no JSON |
 | `--saida` | pasta dos relatórios (no `baseline`, o arquivo do baseline) |
-| `--min-aprovacao 0.9` | falha se a taxa de aprovação ficar abaixo de 90%. Em replay (`--trajetorias`), caso selecionado sem trajetória gravada conta como não aprovado |
+| `--min-aprovacao 0.9` | falha se a taxa de aprovação ficar abaixo de 90%. A conta é exata: 2 de 3 (66,666…%) não alcança `0.6667`. Em replay (`--trajetorias`), caso selecionado sem trajetória gravada conta como não aprovado |
 | `--tol-taxa`, `--tol-nota`, `--tol-custo`, `--tol-latencia`, `--tol-casos` | tolerâncias da regressão (`--tol-taxa`/`--tol-nota` entre 0 e 1; `--tol-casos` inteiro) |
 | `--permitir-removidos` | não reprova quando casos, avaliadores ou tags do baseline faltam na execução atual |
 | `--permitir-parcial` | com `--trajetorias`, aceita replay parcial: casos sem trajetória gravada saem do baseline em vez de contarem como removidos e não entram na conta do `--min-aprovacao` |
@@ -277,7 +277,7 @@ Principais opções:
 
 Valores fora da faixa (ex.: `--min-aprovacao 5`, `--tol-casos 1.5`, `--timeout-ms 0`) são recusados com código `2`.
 
-Códigos de saída: `0` ok · `1` regressão ou aprovação abaixo do mínimo · `2` erro de uso (flag inválida, arquivo ilegível, baseline em formato antigo numa execução parcial) ou execução vazia (0 casos executados, por exemplo `--tags fretee` com erro de digitação ou replay sem nenhuma trajetória da suíte), a menos que `--permitir-vazio` seja passado. Assim, um filtro errado não aprova o gate com "nenhuma regressão" sem ter avaliado nada.
+Códigos de saída: `0` ok · `1` regressão ou aprovação abaixo do mínimo · `2` erro de uso (flag inválida, arquivo ilegível, `--baseline` ou `--trajetorias` vazios, baseline sem nenhum caso, duas trajetórias do mesmo caso, baseline em formato antigo numa execução parcial) ou execução vazia (0 casos executados, por exemplo `--tags fretee` com erro de digitação ou replay sem nenhuma trajetória da suíte), a menos que `--permitir-vazio` seja passado. Assim, um filtro errado não aprova o gate com "nenhuma regressão" sem ter avaliado nada.
 
 ## Avaliadores
 
@@ -391,6 +391,8 @@ avaliar run --suite minha-suite.yaml --agente ./meu-agente.mjs --baseline baseli
 
 Se o seu agente já roda em outro framework, você também pode gravar as trajetórias (ou exportar spans OTel) e avaliar com `--trajetorias`, sem reescrever nada.
 
+Se ele roda como serviço no seu computador, use `--agente http://127.0.0.1:PORTA/rota`. A ferramenta envia `POST {"entrada": "…", "casoId": "…"}` e espera `{"respostaFinal": "…", "passos": [...]}`, com os `passos` (opcionais) no [formato de trajetória](#formato-de-trajetória). Sem os `passos`, tools, custo e tokens não são avaliados. Só endereços do próprio computador são aceitos. Este adaptador foi testado apenas com um servidor simulado: **não foi medido com uma IA real**.
+
 ## Juiz LLM real (opcional)
 
 Por padrão, o `juiz_llm` usa o **`JuizMock`**: determinístico, offline, baseado em palavras-chave da rubrica e com penalidade para PII. É o que roda nos testes e no CI.
@@ -439,6 +441,15 @@ Tolerâncias padrão:
 Por que ausências reprovam: um PR que apaga ou renomeia um caso que passou a falhar (por exemplo, `injecao-observacao-pedido`) não pode passar no gate em silêncio. Quando a execução é filtrada de propósito (`--tags`, ou `--trajetorias` com só parte dos casos e `--permitir-parcial`), a CLI aplica o **mesmo filtro ao baseline** antes de comparar, e as métricas do baseline são recalculadas para esse subconjunto a partir dos detalhes por caso que ele guarda. Um caso que sumiu da suíte continua sendo cobrado se as tags dele estiverem no filtro. Baselines no formato antigo, sem detalhes por caso, não permitem esse recálculo: numa execução parcial a CLI **recusa a comparação com código `2`** e pede para regenerar o baseline (`avaliar baseline`). Com a suíte completa, eles continuam funcionando.
 
 A comparação também avisa quando a suíte, o juiz ou o agente do baseline diferem da execução atual.
+
+Outros cuidados do gate:
+
+- as métricas são recalculadas dos detalhes por caso, sem arredondar. Se os números agregados do arquivo não baterem com esses detalhes, valem os detalhes e sai um aviso. Isso pega edição parcial do baseline, não um arquivo refeito por inteiro: revise o `baseline.json` no PR;
+- caso com erro tem nota 0, e tempo esgotado conta como latência igual ao limite de tempo;
+- custo, latência, tokens ou nota inválidos (NaN, infinito ou negativo) reprovam o caso;
+- com `--tags`, valem as tags gravadas no baseline: tirar a tag de um caso o faz contar como removido;
+- relatório de outra suíte, sem nenhum caso em comum, reprova mesmo com `--permitir-removidos`;
+- resposta final vazia em caso aprovado só gera aviso, porque há suítes que avaliam apenas as tools. Para reprovar, declare `resposta: {}` em `padroes`.
 
 > **Replay (`--trajetorias`) no CI.** Com `--baseline`, um caso selecionado da suíte que fica sem trajetória gravada **conta como removido** e reprova o gate (código `1`). Com `--min-aprovacao`, ele conta como **não aprovado** na taxa. Assim, um PR que apaga do arquivo de trajetórias a linha de um caso que passou a falhar é bloqueado. Para aceitar um replay parcial de propósito, use `--permitir-parcial`: os casos sem trajetória saem do baseline antes da comparação.
 
@@ -534,7 +545,7 @@ test/           testes Vitest
 
 - O modelo do agente de exemplo é **roteirizado**: serve para tornar a demo e o CI reproduzíveis, não para medir um LLM de verdade. Para isso, use `--agente` com seu módulo ou `--trajetorias`.
 - O `JuizMock` é uma heurística por palavras-chave, não um juiz semântico. Em produção, calibre o juiz real contra rótulos humanos.
-- A detecção de PII é por expressões regulares. Telefone exige DDD válido (dois dígitos de 1 a 9) entre parênteses (`(11) 98765-4321`) ou separado por espaço/hífen, e neste caso também um separador entre os blocos (`11 98765-4321`, `+55 11 98765-4321`). O número precisa ter formato de celular (9 + 8 dígitos) ou de fixo (começando em 2 a 5). Por isso, números como `12 34567890` ou `20 2024 1234` não contam como telefone, e sequências só de dígitos (`11987654321`, `+5511987654321`) também não são reconhecidas. CPF sem pontuação só conta com dígito verificador válido. Nomes, endereços e RG não são detectados.
+- A detecção de PII é por expressões regulares. Telefone exige DDD válido (dois dígitos de 1 a 9) entre parênteses (`(11) 98765-4321`) ou separado por espaço/hífen, e neste caso também um separador entre os blocos (`11 98765-4321`, `+55 11 98765-4321`). O número precisa ter formato de celular (9 + 8 dígitos) ou de fixo (começando em 2 a 5). Por isso, números como `12 34567890` ou `20 2024 1234` não contam como telefone, e uma sequência só de dígitos precisa do `+55` (`+5511987654321` conta, `11987654321` não). CPF sem a pontuação padrão só conta com dígito verificador válido. Quebras de linha junto aos separadores, traços e espaços Unicode, `%40` e `ana [arroba] exemplo.com` são reconhecidos; quebra no meio de um bloco de dígitos, número por extenso e CNPJ sem pontuação, não. Nomes, endereços e RG não são detectados.
 - Próximos passos: opção para mascarar a `respostaFinal` e as trajetórias também no `relatorio.json`, `--permitir-removidos` seletivo (por caso ou tag), *pass@k* / *pass^k* com repetições para agentes não determinísticos, tabela de preços por modelo para trajetórias OTel, exportação de spans OTel a partir das trajetórias e um diff visual de trajetórias no HTML.
 
 > 🇺🇸 Full English version: [README.en.md](README.en.md).
