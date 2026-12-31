@@ -16,6 +16,7 @@ import {
   paraBaseline,
   salvarBaseline,
   TOLERANCIAS_PADRAO,
+  type Baseline,
   type Tolerancias,
 } from '../regressao/index.js';
 import { carregarSuite } from '../suite/carregar.js';
@@ -215,8 +216,6 @@ interface Execucao {
   relatorio: Relatorio;
   suite: Suite;
   tags?: string[];
-  /** Casos da suíte que não entraram nesta execução (filtro de tags ou sem trajetória). */
-  excluidos: string[];
   /** Casos selecionados (dentro do filtro de tags) que ficaram sem trajetória gravada no replay. */
   semTrajetoria: string[];
 }
@@ -269,15 +268,27 @@ async function executar(v: Record<string, unknown>, io: IO, suitePadrao?: string
     incluirTrajetorias: salvar,
   });
   if (relatorio.casos.length === 0 && !v['permitir-vazio']) throw new ErroUso(motivoVazio(suite, tags));
-  const executados = new Set(relatorio.casos.map((c) => c.casoId));
-  const excluidos = suite.casos.map((c) => c.id).filter((id) => !executados.has(id));
-  return { relatorio, suite, ...(tags?.length ? { tags } : {}), excluidos, semTrajetoria };
+  return { relatorio, suite, ...(tags?.length ? { tags } : {}), semTrajetoria };
+}
+
+/** Porcentagem com até 4 casas, sem zeros à direita ("66.6667%", "90%"). */
+const pct = (v: number) => `${Number((v * 100).toFixed(4))}%`;
+
+/** Lê o baseline do gate. Sem nenhum caso, ele aprovaria qualquer coisa. */
+async function lerBaselineDoGate(caminho: string, v: Record<string, unknown>): Promise<Baseline> {
+  const b = await lerBaseline(caminho);
+  if (Object.keys(b.casos).length === 0 && !v['permitir-vazio']) throw new ErroUso(`${caminho} não tem nenhum caso; gere o baseline de novo com "avaliar baseline"`);
+  return b;
 }
 
 async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   // Valida flags numéricas antes de executar a suíte (erro de uso sai rápido).
   const min = numero(v['min-aprovacao'] as string | undefined, 'min-aprovacao', { max: 1 });
   const tol = tolerancias(v);
+  // Variável não definida no CI (--baseline "$BASELINE") desligaria o gate, ou trocaria o replay pelo agente de exemplo.
+  for (const flag of ['baseline', 'trajetorias']) {
+    if (typeof v[flag] === 'string' && !v[flag].trim()) throw new ErroUso(`--${flag} está vazio: informe o arquivo ou retire a opção`);
+  }
   const ex = await executar(v, io);
   const r = ex.relatorio;
   io.out(resumoTexto(r));
@@ -285,6 +296,8 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
   const jsonl = v['salvar-trajetorias'] ? paraJsonl(r.casos.flatMap((c) => (c.trajetoria ? [c.trajetoria] : []))) : undefined;
   const dir = resolve(io.cwd, (v.saida as string | undefined) ?? 'relatorios');
   const arquivos = await gravarRelatorios(r, dir, formatos, jsonl);
+  const vazias = r.casos.filter((c) => c.aprovado && !c.respostaFinal.trim()).map((c) => c.casoId);
+  if (vazias.length) io.err(`aviso: ${vazias.length} caso(s) aprovado(s) com resposta final vazia: ${vazias.join(', ')} (para reprovar, declare "resposta" no caso ou em "padroes")\n`);
   io.out(`relatórios: ${arquivos.join(', ')}\n`);
 
   let codigo: number = SAIDA.OK;
@@ -293,25 +306,26 @@ async function cmdRun(v: Record<string, unknown>, io: IO): Promise<number> {
     // trajetória gravada entra na conta como não aprovado.
     const faltando = v['permitir-parcial'] ? [] : ex.semTrajetoria;
     const total = r.resumo.total + faltando.length;
-    const taxa = faltando.length ? r.resumo.aprovados / total : r.resumo.taxaAprovacao;
+    // Conta exata: a taxa do relatório é arredondada e aprovaria 2/3 com mínimo 0,66667.
+    const taxa = total ? r.resumo.aprovados / total : 0;
     if (taxa < min) {
       const motivo = faltando.length
         ? ` (${faltando.length} caso(s) sem trajetória gravada contam como não aprovados: ${faltando.join(', ')}; use --permitir-parcial para aceitar replay parcial)`
         : '';
-      io.err(`✗ taxa de aprovação ${(taxa * 100).toFixed(1)}% abaixo do mínimo ${(min * 100).toFixed(1)}%${motivo}\n`);
+      io.err(`✗ taxa de aprovação ${r.resumo.aprovados}/${total} (${pct(taxa)}) abaixo do mínimo ${pct(min)}${motivo}\n`);
       codigo = SAIDA.REGRESSAO;
     }
   }
   if (v.baseline) {
-    const completo = await lerBaseline(resolve(io.cwd, v.baseline as string));
+    const completo = await lerBaselineDoGate(resolve(io.cwd, v.baseline as string), v);
     // Replay parcial não encolhe o gate em silêncio: sem --permitir-parcial, caso selecionado sem
     // trajetória gravada continua no baseline e conta como removido (reprova, salvo --permitir-removidos).
-    let excluidos = ex.excluidos;
+    // Os casos fora de --tags saem do baseline pelas tags gravadas nele, e não pelas da suíte atual:
+    // tirar a tag de um caso que passou a falhar não o tira do gate.
+    const excluidos = v['permitir-parcial'] ? ex.semTrajetoria : [];
     if (ex.semTrajetoria.length && !v['permitir-parcial']) {
-      const sem = new Set(ex.semTrajetoria);
-      excluidos = excluidos.filter((id) => !sem.has(id));
       io.err(
-        `✗ ${sem.size} caso(s) sem trajetória gravada contam como removidos no gate: ${ex.semTrajetoria.join(', ')} (use --permitir-parcial para aceitar replay parcial)\n`,
+        `✗ ${ex.semTrajetoria.length} caso(s) sem trajetória gravada contam como removidos no gate: ${ex.semTrajetoria.join(', ')} (use --permitir-parcial para aceitar replay parcial)\n`,
       );
     }
     const filtrado = filtrarBaseline(completo, { excluidos, tags: ex.tags });
@@ -357,7 +371,7 @@ async function cmdBaseline(v: Record<string, unknown>, io: IO): Promise<number> 
 async function cmdComparar(v: Record<string, unknown>, io: IO): Promise<number> {
   if (!v.baseline || !v.atual) throw new ErroUso('informe --baseline <arq> e --atual <arq>');
   const tol = tolerancias(v);
-  const base = await lerBaseline(resolve(io.cwd, v.baseline as string));
+  const base = await lerBaselineDoGate(resolve(io.cwd, v.baseline as string), v);
   const atual = await lerBaseline(resolve(io.cwd, v.atual as string));
   const c = comparar(base, atual, tol);
   io.out(comparacaoMarkdown(c, v.baseline as string));
